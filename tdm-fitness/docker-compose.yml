@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: tdm-fitness-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # Postgres' defaults assume more RAM than a 4GB box has to spare, once
+    # the OS, Docker itself, and Portainer are all accounted for. These
+    # are conservative for a single-user app - max_connections=20 is
+    # already generous (the app pool only ever opens 5-6).
+    command: >
+      postgres
+      -c shared_buffers=64MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c max_connections=20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: "1.0"
+    # Not published to the host - only the app service can reach Postgres,
+    # over the internal Docker network. Nothing outside the compose stack
+    # can connect to the database directly.
+
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: tdm-fitness-app
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: "4000"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Node's default heap sizing assumes way more RAM than this box
+      # has; cap it well under the container memory limit below so a
+      # traffic spike triggers a clean GC pause instead of an OOM kill.
+      NODE_OPTIONS: "--max-old-space-size=192"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Migrate + seed + start all run sequentially on container boot
+      # (see docker-entrypoint.sh) - generous on a Celeron N3350 so a
+      # slow first boot doesn't get flagged unhealthy and restarted
+      # mid-migration.
+      start_period: 45s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "1.0"
+
+volumes:
+  # Named volume - this is where all workout/weight data actually lives.
+  # It survives container recreation, image rebuilds, and `docker compose
+  # down` (but NOT `docker compose down -v`, which deletes volumes - avoid
+  # the -v flag unless you actually want to wipe the database).
+  pgdata:

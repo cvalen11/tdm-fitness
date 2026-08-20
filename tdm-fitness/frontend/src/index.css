@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  @apply bg-graphite-950 text-chalk-100 antialiased;
+}
+
+/* Numbers (weights, reps) should never jitter in width as digits change */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

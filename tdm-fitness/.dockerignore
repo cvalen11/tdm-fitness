@@ -1,0 +1,28 @@
+# Never send these into the Docker build context - both for speed (a
+# slow CPU has to process whatever gets sent) and because the Dockerfile
+# installs dependencies fresh inside each build stage anyway.
+node_modules
+**/node_modules
+dist
+**/dist
+public
+**/public
+
+# Version control and editor cruft
+.git
+.gitignore
+.vscode
+.idea
+
+# Secrets - never baked into an image layer
+.env
+**/.env
+!.env.example
+!**/.env.example
+
+# Logs and OS junk
+*.log
+.DS_Store
+
+# Docs not needed at runtime
+README.md
