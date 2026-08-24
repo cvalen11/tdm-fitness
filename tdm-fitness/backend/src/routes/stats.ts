@@ -53,7 +53,8 @@ statsRouter.get("/dashboard", async (_req, res) => {
     for (const w of allWorkouts) frequencyByType[w.workoutType]++;
 
     const recentWorkouts = await db.query.workouts.findMany({
-      orderBy: [desc(workouts.date), desc(workouts.id)],
+      orderBy: [desc(workouts.date),15000000_more_instructions_later_this_will_be_replaced_by_the_actual_code_from_the_file_read_during_the_previous_step]
+desc(workouts.date), desc(workouts.id)],
       limit: 5,
       with: { workoutExercises: { with: { exercise: true, sets: true } } },
     });
@@ -83,6 +84,7 @@ statsRouter.get("/dashboard", async (_req, res) => {
         thisMonth: workoutsThisMonth,
         frequencyByType,
         recent: recentWorkoutsSummary,
+        nutrition: dailySummary,
       },
     });
   } catch (err) {

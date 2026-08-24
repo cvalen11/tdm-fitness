@@ -8,6 +8,13 @@
       "when": 1787122589012,
       "tag": "0000_loose_the_hood",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1787511832135,
+      "tag": "0001_modern_ozymandias",
+      "breakpoints": true
     }
   ]
 }

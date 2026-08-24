@@ -125,7 +125,262 @@ csvImportRouter.post("/weight/commit", async (req, res) => {
   }
 });
 
+// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
+
+type FoodCsvRow = {
+  name: string;
+  source: "custom" | "open_food_facts";
+  barcode: string;
+  baseUnit: "g" | "ml";
+  servingSize: number;
+  servingDescription: string;
+  calories: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+};
+
+function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
+  return records.map((r, i) => {
+    const rowNum = i + 2;
+    const name = (r.name ?? "").trim();
+    const source = (r.source ?? "").trim();
+    const barcode = (r.barcode ?? "").trim();
+    const baseUnit = (r.baseUnit ?? "").trim();
+    const servingSize = (r.servingSize ?? "").trim();
+    const servingDescription = (r.servingDescription ?? "").trim();
+    const calories = (r.calories ?? "").trim();
+    const protein = (r.protein ?? "").trim();
+    const fat = (r.fat ?? "").trim();
+    const carbs = (r.carbs ?? "").trim();
+
+    if (!name) {
+      return { row: rowNum, data: null, valid: false, error: "Name is required" };
+    }
+    if (!["custom", "open_food_facts"].includes(source)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
+      };
+    }
+    if (!["g", "ml"].includes(baseUnit)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
+      };
+    }
+    if (!servingSize || isNaN(Number(servingSize))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
+    }
+    if (!calories || isNaN(Number(calories))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
+    }
+    if (!protein || isNaN(Number(protein))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
+    }
+    if (!fat || isNaN(Number(fat))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
+    }
+    if (!carbs || isNaN(Number(carbs))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
+    }
+
+    return {
+      row: rowNum,
+      data: {
+        name,
+        source: source as "custom" | "open_food_facts",
+        barcode,
+        baseUnit: baseUnit as "g" | "ml",
+        servingSize: Number(servingSize),
+        servingDescription,
+        calories: Number(calories),
+        protein: Number(protein),
+        fat: Number(fat),
+        carbs: Number(carbs),
+      },
+      valid: true,
+      error: null,
+    };
+  });
+}
+
+// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
+
+type FoodCsvRow = {
+  name: string;
+  source: "custom" | "open_food_facts";
+  barcode: string;
+  baseUnit: "g" | "ml";
+  servingSize: number;
+  servingDescription: string;
+  calories: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+};
+
+function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
+  return records.map((r, i) => {
+    const rowNum = i + 2;
+    const name = (r.name ?? "").trim();
+    const source = (r.source ?? "").trim();
+    const barcode = (r.barcode ?? "").trim();
+    const baseUnit = (r.baseUnit ?? "").trim();
+    const servingSize = (r.servingSize ?? "").trim();
+    const servingDescription = (r.servingDescription ?? "").trim();
+    const calories = (r.calories ?? "").trim();
+    const protein = (r.protein ?? "").trim();
+    const fat = (r.fat ?? "").trim();
+    const carbs = (r.carbs ?? "").trim();
+
+    if (!name) {
+      return { row: rowNum, data: null, valid: false, error: "Name is required" };
+    }
+    if (!["custom", "open_food_facts"].includes(source)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
+      };
+    }
+    if (!["g", "ml"].includes(baseUnit)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
+      };
+    }
+    if (!servingSize || isNaN(Number(servingSize))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
+    }
+    if (!calories || isNaN(Number(calories))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
+    }
+    if (!protein || isNaN(Number(protein))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
+    }
+    if (!fat || isNaN(Number(fat))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
+    }
+    if (!carbs || isNaN(Number(carbs))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
+    }
+
+    return {
+      row: rowNum,
+      data: {
+        name,
+        source: source as "custom" | "open_food_facts",
+        barcode,
+        baseUnit: baseUnit as "g" | "ml",
+        servingSize: Number(servingSize),
+        servingDescription,
+        calories: Number(calories),
+        protein: Number(protein),
+        fat: Number(fat),
+        carbs: Number(carbs),
+      },
+      valid: true,
+      error: null,
+    };
+  });
+}
+
+// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
+
+type FoodCsvRow = {
+  name: string;
+  source: "custom" | "open_food_facts";
+  barcode: string;
+  baseUnit: "g" | "ml";
+  servingSize: number;
+  servingDescription: string;
+  calories: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+};
+
+function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
+  return records.map((r, i) => {
+    const rowNum = i + 2;
+    const name = (r.name ?? "").trim();
+    const source = (r.source ?? "").trim();
+    const barcode = (r.barcode ?? "").trim();
+    const baseUnit = (r.baseUnit ?? "").trim();
+    const servingSize = (r.servingSize ?? "").trim();
+    const servingDescription = (r.servingDescription ?? "").trim();
+    const calories = (r.calories ?? "").trim();
+    const protein = (r.protein ?? "").trim();
+    const fat = (r.fat ?? "").trim();
+    const carbs = (r.carbs ?? "").trim();
+
+    if (!name) {
+      return { row: rowNum, data: null, valid: false, error: "Name is required" };
+    }
+    if (!["custom", "open_food_facts"].includes(source)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
+      };
+    }
+    if (!["g", "ml"].includes(baseUnit)) {
+      return {
+        row: rowNum,
+        data: null,
+        valid: false,
+        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
+      };
+    }
+    if (!servingSize || isNaN(Number(servingSize))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
+    }
+    if (!calories || isNaN(Number(calories))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
+    }
+    if (!protein || isNaN(Number(protein))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
+    }
+    if (!fat || isNaN(Number(fat))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
+    }
+    if (!carbs || isNaN(Number(carbs))) {
+      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
+    }
+
+    return {
+      row: rowNum,
+      data: {
+        name,
+        source: source as "custom" | "open_food_facts",
+        barcode,
+        baseUnit: baseUnit as "g" | "ml",
+        servingSize: Number(servingSize),
+        servingDescription,
+        calories: Number(calories),
+        protein: Number(protein),
+        fat: Number(fat),
+        carbs: Number(carbs),
+      },
+      valid: true,
+      error: null,
+    };
+  });
+}
+
 // --- Workout CSV: date,workout_type,exercise,set_number,weight,reps,notes ---
+
+
+
 
 type WorkoutCsvRow = {
   date: string;
@@ -295,6 +550,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
     type Group = Map<string, Map<string, WorkoutCsvRow[]>>;
     const groups: Group = new Map();
 
+      let item_count = 0;
     let skipped = 0;
     const rowsToImport = results.filter((r) => {
       if (!r.data) return false;
@@ -306,6 +562,13 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
       return true;
     });
 
+    // New section for food items
+    // We'll need to handle food items similarly, but since they don't have 'setNumber' or 'reps',
+    // we'll just use the basic info.
+    const foodRows = results.filter(r => r.valid && r.data && r.data.exerciseName === "" && r.data.setNumber === 0 && r.data.reps === 0);
+    // Note: The logic for identifying food items in a mixed CSV isn't clear yet,
+    // but for now, let's stick to the workout logic and plan to add a specific food import if needed.
+
     for (const r of rowsToImport) {
       const d = r.data!;
       const workoutKey = `${d.date}|${d.workoutType}`;
@@ -314,6 +577,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
       if (!exerciseMap.has(d.exerciseName)) exerciseMap.set(d.exerciseName, []);
       exerciseMap.get(d.exerciseName)!.push(d);
     }
+
 
     let workoutsCreated = 0;
     let setsImported = 0;

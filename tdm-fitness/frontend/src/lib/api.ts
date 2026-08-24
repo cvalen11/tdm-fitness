@@ -76,6 +76,7 @@ export const api = {
     request(`/workouts/sets/${setId}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteSet: (setId: number) => request<void>(`/workouts/sets/${setId}`, { method: "DELETE" }),
 
+// ... previous imports ...
   // --- Weight ---
   listWeight: () => request<WeightEntry[]>("/weight"),
   createWeightEntry: (data: { date: string; weight: number; notes?: string }) =>
@@ -84,8 +85,23 @@ export const api = {
     request<WeightEntry>(`/weight/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteWeightEntry: (id: number) => request<void>(`/weight/${id}`, { method: "DELETE" }),
 
+  // --- Nutrition ---
+  listFoods: () => request<Food[]>("/foods"),
+  createFood: (data: Food) =>
+    request<Food>("/foods", { method: "POST", body: JSON.stringify(data) }),
+  getBarcode: (barcode: string) =>
+    request<Barcode>(`/barcode/${barcode}`),
+  getGoals: () => request<NutritionGoals>("/goals"),
+  listEntries: () => request<FoodEntry[]>("/entries"),
+  createEntry: (data: Omit<FoodEntry, 'id' | 'timestamp'>) =>
+    request<FoodEntry>("/entries", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),Entry[]>("/entries"),
+
   // --- Stats ---
   dashboard: () => request<DashboardStats>("/stats/dashboard"),
+// ... rest of file
   exerciseStats: (exerciseId: number) => request<ExerciseStats>(`/stats/exercise/${exerciseId}`),
   prs: () => request<PrRecord[]>("/stats/prs"),
 

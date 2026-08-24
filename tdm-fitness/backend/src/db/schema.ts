@@ -13,11 +13,11 @@ import {
 import { relations } from "drizzle-orm";
 
 export const workoutTypeEnum = pgEnum("workout_type", ["Push", "Pull", "Legs"]);
+export const baseUnitEnum = pgEnum("base_unit", ["g", "ml"]);
+export const mealTypeEnum = pgEnum("meal_type", ["breakfast", "lunch", "dinner", "snack", "other"]);
+export const foodSourceEnum = pgEnum("food_source", ["custom", "open_food_facts"]);
 
 // --- Exercise library ---
-// Exercises live as rows, not hard-coded frontend constants, so the list
-// can grow/change without a redeploy. is_active lets us "retire" an
-// exercise without breaking historical sets that reference it.
 export const exercises = pgTable("exercises", {
   id: serial("id").primaryKey(),
   name: varchar("name", { length: 100 }).notNull(),
@@ -27,7 +27,6 @@ export const exercises = pgTable("exercises", {
 });
 
 // --- Workouts ---
-// One row per training session.
 export const workouts = pgTable("workouts", {
   id: serial("id").primaryKey(),
   date: date("date").notNull(),
@@ -37,8 +36,6 @@ export const workouts = pgTable("workouts", {
 });
 
 // --- Workout <-> Exercise join table ---
-// Lets a workout contain multiple exercises, in a chosen order, while
-// keeping exercises reusable across many workouts.
 export const workoutExercises = pgTable("workout_exercises", {
   id: serial("id").primaryKey(),
   workoutId: integer("workout_id")
@@ -51,7 +48,6 @@ export const workoutExercises = pgTable("workout_exercises", {
 });
 
 // --- Sets ---
-// The atomic unit: one row per set, individually editable/deletable.
 export const sets = pgTable("sets", {
   id: serial("id").primaryKey(),
   workoutExerciseId: integer("workout_exercise_id")
@@ -64,7 +60,6 @@ export const sets = pgTable("sets", {
 });
 
 // --- Weight tracking ---
-// Independent of workouts - body weight is logged on its own timeline.
 export const weightEntries = pgTable("weight_entries", {
   id: serial("id").primaryKey(),
   date: date("date").notNull(),
@@ -73,7 +68,51 @@ export const weightEntries = pgTable("weight_entries", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-// --- Relations (used by Drizzle's relational query API) ---
+// --- Nutrition System ---
+
+export const foods = pgTable("foods", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  source: foodSourceEnum("source").notNull().default("custom"),
+  barcode: varchar("barcode", { length: 100 }),
+  baseUnit: baseUnitEnum("base_unit").notNull().default("g"),
+  servingSize: numeric("serving_size", { precision: 10, scale: 2 }).notNull().default(100),
+  servingDescription: varchar("serving_description", { length: 50 }),
+  // Nutrition per 100 units of base_unit (g or ml)
+  calories: numeric("calories", { precision: 10, scale: 2 }).notNull().default(0),
+  protein: numeric("protein", { precision: 10, scale: 2 }).notNull().default(0),
+  fat: numeric("fat", { precision: 10, scale: 2 }).notNull().default(0),
+  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const foodEntries = pgTable("food_entries", {
+  id: serial("id").primaryKey(),
+  foodId: integer("food_id")
+    .notNull()
+    .references(() => foods.id, { onDelete: "restrict" }),
+  quantity: numeric("quantity", { precision: 10, scale: 2 }).notNull(),
+  unit: varchar("unit", { length: 20 }).notNull(), // e.g., "piece", "gram", "serving"
+  mealType: mealTypeEnum("meal_type").notNull().default("other"),
+  notes: text("notes"),
+  // Snapshots are calculated at time of entry
+  snapshotCalories: numeric("snapshot_calories", { precision: 10, scale: 2 }).notNull(),
+  snapshotProtein: numeric("snapshot_protein", { precision: 10, scale: 2 }).notNull(),
+  snapshotFat: numeric("snapshot_fat", { precision: 10, scale: 2 }).notNull(),
+  snapshotCarbs: numeric("snapshot_carbs", { precision: 10, scale: 2 }).notNull(),
+  timestamp: timestamp("timestamp").notNull().defaultNow(),
+});
+
+export const goals = pgTable("goals", {
+  id: integer("id").primaryKey().default(1),
+  calories: numeric("calories", { precision: 10, scale: 2 }).notNull(),
+  protein: numeric("protein", { precision: 10, scale: 2 }).notNull(),
+  fat: numeric("fat", { precision: 10, scale: 2 }).notNull(),
+  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull(),
+});
+
+// --- Relations ---
+
 export const exercisesRelations = relations(exercises, ({ many }) => ({
   workoutExercises: many(workoutExercises),
 }));
@@ -98,5 +137,16 @@ export const setsRelations = relations(sets, ({ one }) => ({
   workoutExercise: one(workoutExercises, {
     fields: [sets.workoutExerciseId],
     references: [workoutExercises.id],
+  }),
+}));
+
+export const foodsRelations = relations(foods, ({ many }) => ({
+  entries: many(foodEntries),
+}));
+
+export const foodEntriesRelations = relations(foodEntries, ({ one }) => ({
+  food: one(foods, {
+    fields: [foodEntries.foodId],
+    references: [foods.id],
   }),
 }));
