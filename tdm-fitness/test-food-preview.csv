@@ -1,0 +1,9 @@
+name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs
+Apple,custom,123456,ml,100,small apple,52,0.3,0.1,14
+Banana,custom,789012,g,100,medium banana,89,1.1,0.3,23
+"Invalid - Missing Name",custom,345678,g,100,,52,0.3,0.1,14
+Invalid - Negative Calories,custom,901234,g,100,small apple,-52,0.3,0.1,14
+Invalid - Invalid Unit,custom,567890,kg,100,small apple,52,0.3,0.1,14
+Invalid - Negative Protein,custom,012345,g,100,small apple,52,-0.3,0.1,14
+Invalid - Non-numeric,custom,234567,g,100,small apple,not-a-number,0.3,0.1,14
+Orange,open_food_facts,111222,ml,100,medium orange,47,0.9,0.1,11

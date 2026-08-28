@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import type { DashboardStats } from "../lib/types";
 import { formatShortDate } from "../lib/format";
 import Card from "../components/Card";
-import { TrendingDown, TrendingUp, Minus, Trophy } from "lucide-react";
+import { TrendingDown, TrendingUp, Minus, Trophy, Flame } from "lucide-react";
 
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -124,6 +124,69 @@ export default function Dashboard() {
           <p className="text-xs text-chalk-500">All time</p>
         </Card>
       </div>
+
+      {/* Nutrition summary */}
+      <Card>
+        <p className="mb-4 text-xs uppercase tracking-wide text-chalk-500 flex items-center gap-2">
+          <Flame size={14} />
+          Today's Nutrition
+        </p>
+        {workouts.nutrition.progress.calories.consumed === 0 &&
+         workouts.nutrition.progress.protein.consumed === 0 &&
+         workouts.nutrition.progress.carbs.consumed === 0 &&
+         workouts.nutrition.progress.fat.consumed === 0 ? (
+          <p className="text-sm text-chalk-500">
+            No food entries yet.{" "}
+            <Link to="/food" className="text-iron-400 underline">
+              Log your first one
+            </Link>
+            .
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <p className="text-xs text-chalk-500 mb-1">Calories</p>
+              <p className="text-2xl font-bold tabular text-chalk-100">
+                {workouts.nutrition.progress.calories.consumed.toLocaleString()} / {workouts.nutrition.progress.calories.goal.toLocaleString()}
+              </p>
+              <p className="text-sm tabular text-iron-400">
+                {workouts.nutrition.progress.calories.remaining >= 0 ? '+' : ''}
+                {workouts.nutrition.progress.calories.remaining.toLocaleString()} remaining
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-chalk-500 mb-1">Protein</p>
+              <p className="text-2xl font-bold tabular text-chalk-100">
+                {workouts.nutrition.progress.protein.consumed.toLocaleString()} / {workouts.nutrition.progress.protein.goal.toLocaleString()}g
+              </p>
+              <p className="text-sm tabular text-iron-400">
+                {workouts.nutrition.progress.protein.remaining >= 0 ? '+' : ''}
+                {workouts.nutrition.progress.protein.remaining.toLocaleString()}g remaining
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-chalk-500 mb-1">Carbohydrates</p>
+              <p className="text-2xl font-bold tabular text-chalk-100">
+                {workouts.nutrition.progress.carbs.consumed.toLocaleString()} / {workouts.nutrition.progress.carbs.goal.toLocaleString()}g
+              </p>
+              <p className="text-sm tabular text-iron-400">
+                {workouts.nutrition.progress.carbs.remaining >= 0 ? '+' : ''}
+                {workouts.nutrition.progress.carbs.remaining.toLocaleString()}g remaining
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-chalk-500 mb-1">Fat</p>
+              <p className="text-2xl font-bold tabular text-chalk-100">
+                {workouts.nutrition.progress.fat.consumed.toLocaleString()} / {workouts.nutrition.progress.fat.goal.toLocaleString()}g
+              </p>
+              <p className="text-sm tabular text-iron-400">
+                {workouts.nutrition.progress.fat.remaining >= 0 ? '+' : ''}
+                {workouts.nutrition.progress.fat.remaining.toLocaleString()}g remaining
+              </p>
+            </div>
+          </div>
+        )}
+      </Card>
 
       <Card>
         <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">Push / Pull / Legs frequency</p>

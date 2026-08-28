@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { parse } from "csv-parse/sync";
 import { db } from "../db/client.js";
-import { weightEntries, workouts, workoutExercises, sets, exercises } from "../db/schema.js";
+import { weightEntries, workouts, workoutExercises, sets, exercises, foods } from "../db/schema.js";
 import { and, eq } from "drizzle-orm";
 
 export const csvImportRouter = Router();
@@ -209,173 +209,84 @@ function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvR
   });
 }
 
-// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
-
-type FoodCsvRow = {
-  name: string;
-  source: "custom" | "open_food_facts";
-  barcode: string;
-  baseUnit: "g" | "ml";
-  servingSize: number;
-  servingDescription: string;
-  calories: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-};
-
-function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
-  return records.map((r, i) => {
-    const rowNum = i + 2;
-    const name = (r.name ?? "").trim();
-    const source = (r.source ?? "").trim();
-    const barcode = (r.barcode ?? "").trim();
-    const baseUnit = (r.baseUnit ?? "").trim();
-    const servingSize = (r.servingSize ?? "").trim();
-    const servingDescription = (r.servingDescription ?? "").trim();
-    const calories = (r.calories ?? "").trim();
-    const protein = (r.protein ?? "").trim();
-    const fat = (r.fat ?? "").trim();
-    const carbs = (r.carbs ?? "").trim();
-
-    if (!name) {
-      return { row: rowNum, data: null, valid: false, error: "Name is required" };
-    }
-    if (!["custom", "open_food_facts"].includes(source)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
-      };
-    }
-    if (!["g", "ml"].includes(baseUnit)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
-      };
-    }
-    if (!servingSize || isNaN(Number(servingSize))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
-    }
-    if (!calories || isNaN(Number(calories))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
-    }
-    if (!protein || isNaN(Number(protein))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
-    }
-    if (!fat || isNaN(Number(fat))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
-    }
-    if (!carbs || isNaN(Number(carbs))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
+// POST /api/import/food/preview - validate only, no writes
+csvImportRouter.post("/food/preview", async (req, res) => {
+  try {
+    const { csv } = req.body;
+    if (typeof csv !== "string" || !csv.trim()) {
+      return res.status(400).json({ error: "csv (string) is required in the request body" });
     }
 
-    return {
-      row: rowNum,
-      data: {
-        name,
-        source: source as "custom" | "open_food_facts",
-        barcode,
-        baseUnit: baseUnit as "g" | "ml",
-        servingSize: Number(servingSize),
-        servingDescription,
-        calories: Number(calories),
-        protein: Number(protein),
-        fat: Number(fat),
-        carbs: Number(carbs),
-      },
-      valid: true,
-      error: null,
-    };
-  });
-}
+    const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
+    const results = validateFoodRows(records);
 
-// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
+    res.json({
+      totalRows: results.length,
+      validRows: results.filter((r) => r.valid).length,
+      invalidRows: results.filter((r) => !r.valid).length,
+      duplicateRows: results.filter((r) => r.isDuplicate).length,
+      results,
+    });
+  } catch (err) {
+    console.error("Failed to preview food CSV:", err);
+    res.status(400).json({ error: "Could not parse CSV. Check the file format." });
+  }
+});
 
-type FoodCsvRow = {
-  name: string;
-  source: "custom" | "open_food_facts";
-  barcode: string;
-  baseUnit: "g" | "ml";
-  servingSize: number;
-  servingDescription: string;
-  calories: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-};
-
-function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
-  return records.map((r, i) => {
-    const rowNum = i + 2;
-    const name = (r.name ?? "").trim();
-    const source = (r.source ?? "").trim();
-    const barcode = (r.barcode ?? "").trim();
-    const baseUnit = (r.baseUnit ?? "").trim();
-    const servingSize = (r.servingSize ?? "").trim();
-    const servingDescription = (r.servingDescription ?? "").trim();
-    const calories = (r.calories ?? "").trim();
-    const protein = (r.protein ?? "").trim();
-    const fat = (r.fat ?? "").trim();
-    const carbs = (r.carbs ?? "").trim();
-
-    if (!name) {
-      return { row: rowNum, data: null, valid: false, error: "Name is required" };
-    }
-    if (!["custom", "open_food_facts"].includes(source)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
-      };
-    }
-    if (!["g", "ml"].includes(baseUnit)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
-      };
-    }
-    if (!servingSize || isNaN(Number(servingSize))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
-    }
-    if (!calories || isNaN(Number(calories))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
-    }
-    if (!protein || isNaN(Number(protein))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
-    }
-    if (!fat || isNaN(Number(fat))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
-    }
-    if (!carbs || isNaN(Number(carbs))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
+// POST /api/import/food/commit - insert valid, non-duplicate rows.
+// Body: { csv: string, skipDuplicates?: boolean (default true) }
+csvImportRouter.post("/food/commit", async (req, res) => {
+  try {
+    const { csv, skipDuplicates = true } = req.body;
+    if (typeof csv !== "string" || !csv.trim()) {
+      return res.status(400).json({ error: "csv (string) is required in the request body" });
     }
 
-    return {
-      row: rowNum,
-      data: {
-        name,
-        source: source as "custom" | "open_food_facts",
-        barcode,
-        baseUnit: baseUnit as "g" | "ml",
-        servingSize: Number(servingSize),
-        servingDescription,
-        calories: Number(calories),
-        protein: Number(protein),
-        fat: Number(fat),
-        carbs: Number(carbs),
-      },
-      valid: true,
-      error: null,
-    };
-  });
-}
+    const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
+    const results = validateFoodRows(records);
+    const invalid = results.filter((r) => !r.valid);
+
+    if (invalid.length > 0) {
+      return res.status(400).json({
+        error: "CSV contains invalid rows. Fix or remove them before importing.",
+        invalidRows: invalid,
+      });
+    }
+
+    const existingFoods = new Set(
+      (await db.select({ barcode: foods.barcode }).from(foods)).map((r) => r.barcode)
+    );
+
+    let imported = 0;
+    let skipped = 0;
+
+    for (const r of results) {
+      if (!r.data) continue;
+      if (skipDuplicates && r.data.barcode && existingFoods.has(r.data.barcode)) {
+        skipped++;
+        continue;
+      }
+      await db.insert(foods).values({
+        name: r.data.name,
+        source: r.data.source,
+        barcode: r.data.barcode || null,
+        baseUnit: r.data.baseUnit,
+        servingSize: String(r.data.servingSize),
+        servingDescription: r.data.servingDescription || null,
+        calories: String(r.data.calories),
+        protein: String(r.data.protein),
+        fat: String(r.data.fat),
+        carbs: String(r.data.carbs),
+      });
+      imported++;
+    }
+
+    res.json({ imported, skipped });
+  } catch (err) {
+    console.error("Failed to commit food CSV:", err);
+    res.status(400).json({ error: "Could not parse CSV. Check the file format." });
+  }
+});
 
 // --- Workout CSV: date,workout_type,exercise,set_number,weight,reps,notes ---
 
@@ -550,7 +461,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
     type Group = Map<string, Map<string, WorkoutCsvRow[]>>;
     const groups: Group = new Map();
 
-      let item_count = 0;
+      const item_count = 0;
     let skipped = 0;
     const rowsToImport = results.filter((r) => {
       if (!r.data) return false;

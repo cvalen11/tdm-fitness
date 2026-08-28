@@ -9,6 +9,7 @@ import {
   numeric,
   boolean,
   pgEnum,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
@@ -76,13 +77,13 @@ export const foods = pgTable("foods", {
   source: foodSourceEnum("source").notNull().default("custom"),
   barcode: varchar("barcode", { length: 100 }),
   baseUnit: baseUnitEnum("base_unit").notNull().default("g"),
-  servingSize: numeric("serving_size", { precision: 10, scale: 2 }).notNull().default(100),
+  servingSize: numeric("serving_size", { precision: 10, scale: 2 }).notNull().default("100" as const),
   servingDescription: varchar("serving_description", { length: 50 }),
   // Nutrition per 100 units of base_unit (g or ml)
-  calories: numeric("calories", { precision: 10, scale: 2 }).notNull().default(0),
-  protein: numeric("protein", { precision: 10, scale: 2 }).notNull().default(0),
-  fat: numeric("fat", { precision: 10, scale: 2 }).notNull().default(0),
-  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull().default(0),
+  calories: numeric("calories", { precision: 10, scale: 2 }).notNull().default("0" as const),
+  protein: numeric("protein", { precision: 10, scale: 2 }).notNull().default("0" as const),
+  fat: numeric("fat", { precision: 10, scale: 2 }).notNull().default("0" as const),
+  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull().default("0" as const),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -101,7 +102,9 @@ export const foodEntries = pgTable("food_entries", {
   snapshotFat: numeric("snapshot_fat", { precision: 10, scale: 2 }).notNull(),
   snapshotCarbs: numeric("snapshot_carbs", { precision: 10, scale: 2 }).notNull(),
   timestamp: timestamp("timestamp").notNull().defaultNow(),
-});
+}, (t) => ({
+  uniqueEntry: uniqueIndex("unique_entry").on(t.foodId, t.quantity, t.unit, t.mealType),
+}));
 
 export const goals = pgTable("goals", {
   id: integer("id").primaryKey().default(1),

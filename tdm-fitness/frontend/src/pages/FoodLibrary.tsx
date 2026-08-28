@@ -1,22 +1,28 @@
 import { useState } from "react";
 import { Plus, Search } from "lucide-react";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { Food } from "../lib/types";
 import AddFoodModal from "../components/AddFoodModal";
 
 export default function FoodLibrary() {
   const [foods, setFoods] = useState<Food[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
   const fetchFoods = async () => {
     setLoading(true);
+    setError(null);
     try {
       const data = await api.listFoods();
       setFoods(data);
     } catch (err) {
-      console.error("Failed to fetch foods:", err);
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Failed to fetch foods. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -58,23 +64,51 @@ export default function FoodLibrary() {
 
       {loading ? (
         <div className="text-center text-chalk-500">Loading library...</div>
+      ) : error ? (
+        <div className="text-center text-red-400 py-10">
+          <p className="font-medium mb-2">Unable to load food library</p>
+          <p className="text-sm">{error}</p>
+          <button
+            onClick={fetchFoods}
+            className="mt-4 text-iron-400 hover:text-iron-300 underline"
+          >
+            Try Again
+          </button>
+        </div>
       ) : (
         <div className="grid gap-4">
           {filteredFoods.map(food => (
             <div key={food.id} className="rounded-lg border border-graphite-700 bg-graphite-900 p-4">
-              <div className="flex justify-between items-center">
-                <div>
+              <div className="flex justify-between items-start mb-3">
+                <div className="flex-1">
                   <h3 className="font-bold text-chalk-100">{food.name}</h3>
                   <p className="text-xs text-chalk-500">
                     {food.calories} kcal | {food.protein}g P | {food.fat}g F | {food.carbs}g C
                   </p>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs text-iron-400 bg-iron-950 px-2 py-1 rounded">
-                    {food.baseUnit}
-                  </span>
+                  <p className="text-xs text-chalk-500 mt-1">
+                    Serving: {food.servingSize} {food.baseUnit}{food.servingDescription ? ` (${food.servingDescription})` : ''}
+                  </p>
+                  {food.barcode && (
+                    <p className="text-xs text-iron-400 mt-1">
+                      Barcode: {food.barcode}
+                    </p>
+                  )}
                 </div>
               </div>
+              <button
+                onClick={() => {
+                  const modal = document.getElementById('log-food-modal');
+                  if (modal) {
+                    const logBtn = modal.querySelector('button');
+                    if (logBtn) {
+                      logBtn.click();
+                    }
+                  }
+                }}
+                className="w-full mt-2 bg-iron-500 py-2 rounded text-sm font-semibold text-graphite-950 hover:bg-iron-600 transition-colors"
+              >
+                Add to Log
+              </button>
             </div>
           ))}
           {filteredFoods.length === 0 && (

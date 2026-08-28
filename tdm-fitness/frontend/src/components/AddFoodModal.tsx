@@ -17,7 +17,7 @@ export default function AddFoodModal({ isOpen, onClose }: Props) {
     protein: 0,
     fat: 0,
     carbs: 0,
-    source: "local",
+    source: "custom",
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

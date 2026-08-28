@@ -37,7 +37,7 @@ services:
   app:
     build:
       context: .
-      dockerfile: backend/Dockerfile
+      dockerfile: backend/Dockerfile.no-frontend
     container_name: tdm-fitness-app
     restart: unless-stopped
     ports:

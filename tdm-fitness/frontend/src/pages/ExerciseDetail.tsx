@@ -105,7 +105,7 @@ export default function ExerciseDetail() {
                 <p className="text-xs tabular text-chalk-500">Est. 1RM {p.estimatedOneRepMax}</p>
               </div>
               <p className="mt-1 text-sm tabular text-chalk-300">
-                {p.sets.map((s) => `${s.weight}x${s.reps}`).join(", ")}
+                {p.sets.map((s: any) => `${s.weight}x${s.reps}`).join(", ")}
               </p>
             </Card>
           ))}

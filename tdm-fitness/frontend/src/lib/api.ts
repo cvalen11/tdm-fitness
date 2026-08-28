@@ -9,6 +9,10 @@ import type {
   PrRecord,
   WorkoutType,
   CsvPreviewResponse,
+  Food,
+  BarcodeResult,
+  NutritionGoals,
+  FoodEntry,
 } from "./types";
 
 class ApiError extends Error {
@@ -87,17 +91,18 @@ export const api = {
 
   // --- Nutrition ---
   listFoods: () => request<Food[]>("/foods"),
+  getFood: (id: number) => request<Food>(`/foods/${id}`),
   createFood: (data: Food) =>
     request<Food>("/foods", { method: "POST", body: JSON.stringify(data) }),
   getBarcode: (barcode: string) =>
-    request<Barcode>(`/barcode/${barcode}`),
+    request<BarcodeResult>(`/barcode/${barcode}`),
   getGoals: () => request<NutritionGoals>("/goals"),
   listEntries: () => request<FoodEntry[]>("/entries"),
   createEntry: (data: Omit<FoodEntry, 'id' | 'timestamp'>) =>
     request<FoodEntry>("/entries", {
       method: "POST",
       body: JSON.stringify(data),
-    }),Entry[]>("/entries"),
+    }),
 
   // --- Stats ---
   dashboard: () => request<DashboardStats>("/stats/dashboard"),
@@ -131,6 +136,27 @@ export const api = {
   commitWorkoutCsv: (csv: string, skipDuplicates = true) =>
     request<{ workoutsCreated: number; setsImported: number; skipped: number }>(
       "/import/workouts/commit",
+      { method: "POST", body: JSON.stringify({ csv, skipDuplicates }) }
+    ),
+  previewFoodCsv: (csv: string) =>
+    request<CsvPreviewResponse<{
+      name: string;
+      source: "custom" | "open_food_facts";
+      barcode: string;
+      baseUnit: "g" | "ml";
+      servingSize: number;
+      servingDescription: string | null;
+      calories: number;
+      protein: number;
+      fat: number;
+      carbs: number;
+    }>>(
+      "/import/food/preview",
+      { method: "POST", body: JSON.stringify({ csv }) }
+    ),
+  commitFoodCsv: (csv: string, skipDuplicates = true) =>
+    request<{ imported: number; skipped: number }>(
+      "/import/food/commit",
       { method: "POST", body: JSON.stringify({ csv, skipDuplicates }) }
     ),
 };

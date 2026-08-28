@@ -14,13 +14,13 @@ export const foodSchema = z.object({
   source: z.enum(["custom", "open_food_facts"]).default("custom"),
   barcode: z.string().optional(),
   baseUnit: baseUnitSchema,
-  servingSize: z.number().positive("Serving size must be greater than 0"),
+  servingSize: z.number().positive("Serving size must be greater than 0").finite(true),
   servingDescription: z.string().optional(),
   // Nutrition per 100 units of base_unit (g or ml)
-  calories: z.number().default(0),
-  protein: z.number().default(0),
-  fat: z.number().default(0),
-  carbs: z.number().default(0),
+  calories: z.number().finite(true).min(0).default(0),
+  protein: z.number().finite(true).min(0).default(0),
+  fat: z.number().finite(true).min(0).default(0),
+  carbs: z.number().finite(true).min(0).default(0),
 });
 
 /**

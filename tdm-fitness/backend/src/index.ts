@@ -3,8 +3,8 @@ import cors from "cors";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
-import { exerciseRouter } from "./routes/exercises.js";
-import { workoutRouter } from "./routes/workouts.js";
+import { exercisesRouter } from "./routes/exercises.js";
+import { workoutsRouter } from "./routes/workouts.js";
 import { weightRouter } from "./routes/weight.js";
 import { statsRouter } from "./routes/stats.js";
 import { csvImportRouter } from "./routes/csvImport.js";
@@ -24,21 +24,19 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
-app.use("/api/exercises", exerciseRouter);
-app.use("/api/workouts", workoutRouter);
+app.use(express.static(path.join(__dirname, "..", "public")));
+app.use("/api/exercises", exercisesRouter);
+app.use("/api/workouts", workoutsRouter);
 app.use("/api/weight", weightRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/import", csvImportRouter);
 app.use("/api/nutrition", nutritionRouter);
 
 // --- Serve the built React frontend ---
-// In production the Docker build copies the Vite build output into
-// backend/public. Any route that isn't /api/* falls through to index.html
+// Any route that isn't /api/* falls through to index.html
 // so React Router (client-side routing) works on refresh.
-const staticDir = path.join(__dirname, "..", "public");
-app.use(express.static(staticDir));
 app.get(/^(?!\/api).*/, (_req, res) => {
-  res.sendFile(path.join(staticDir, "index.html"));
+  res.sendFile(path.join(__dirname, "..", "public", "index.html"));
 });
 
 app.listen(PORT, () => {

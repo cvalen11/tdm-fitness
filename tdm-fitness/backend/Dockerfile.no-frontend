@@ -1,0 +1,30 @@
+# --- Stage 1: build the backend ---
+FROM node:20-alpine AS backend-build
+WORKDIR /app/backend
+COPY backend/package*.json ./
+RUN npm install --legacy-peer-deps
+COPY backend/ ./
+RUN npm run build
+# tsc only compiles .ts files - the raw .sql migration files need to be
+# copied into dist manually so the compiled migrate.js can find them.
+RUN cp -r src/db/migrations dist/db/migrations
+# Copy test files for validation tests
+RUN cp -r test-*.cjs . 2>/dev/null || true
+
+# --- Stage 2: final lightweight runtime image ---
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=backend-build /app/backend/package*.json ./
+COPY --from=backend-build /app/backend/package-lock.json ./
+COPY --from=backend-build /app/backend/node_modules ./node_modules
+COPY --from=backend-build /app/backend/src ./src
+
+COPY --from=backend-build /app/backend/dist ./dist
+
+COPY backend/docker-entrypoint.sh ./
+RUN chmod +x docker-entrypoint.sh
+
+EXPOSE 4000
+ENTRYPOINT ["./docker-entrypoint.sh"]

@@ -32,7 +32,7 @@ export default function ExerciseTracker({
     // Pre-fill the new set with the last set's numbers (or the suggestion,
     // if this is the first set of the exercise) so the common case - same
     // weight, one more or the same reps - takes zero typing to log.
-    const prior = sets.at(-1);
+    const prior = sets?.at(-1);
     const defaults = prior
       ? { weight: num(prior.weight), reps: prior.reps }
       : last?.suggestion
@@ -61,11 +61,11 @@ export default function ExerciseTracker({
     <div className="rounded-xl border border-graphite-700 bg-graphite-900 p-4">
       <div className="mb-2 flex items-start justify-between">
         <div>
-          <p className="text-lg font-semibold text-chalk-100">{workoutExercise.exercise.name}</p>
+          <p className="text-lg font-semibold text-chalk-100">{workoutExercise.exercise?.name}</p>
           {last?.lastWorkout && (
             <p className="text-xs text-chalk-500">
               Last time ({formatShortDate(last.lastWorkout.date)}):{" "}
-              {last.lastWorkout.sets.map((s) => `${formatWeight(s.weight)}×${s.reps}`).join(", ")}
+              {last.lastWorkout.sets.map((s: any) => `${formatWeight(s.weight)}×${s.reps}`).join(", ")}
             </p>
           )}
         </div>
@@ -78,13 +78,13 @@ export default function ExerciseTracker({
         </button>
       </div>
 
-      {last?.suggestion && sets.length === 0 && (
+      {last?.suggestion && (!sets || sets.length === 0) && (
         <p className="mb-3 rounded-lg bg-graphite-800 px-3 py-2 text-sm text-iron-400">
           {last.suggestion.suggestion}
         </p>
       )}
 
-      {sets.length > 0 && (
+      {(sets?.length ?? 0) > 0 && (
         <div className="mb-3 space-y-2">
           <div className="grid grid-cols-[2rem_1fr_1fr_2.5rem_1.5rem] gap-2 px-1 text-xs text-chalk-500">
             <span>Set</span>
@@ -93,14 +93,14 @@ export default function ExerciseTracker({
             <span></span>
             <span></span>
           </div>
-          {sets.map((s) => {
+          {(sets ?? []).map((s: any) => {
             // The backend already computed estimatedOneRepMax for this
             // set - this only compares numbers, it never recalculates
             // the 1RM formula itself.
             const isPr =
               !!last?.allTimeBest &&
-              (num(s.weight) > last.allTimeBest.weight ||
-                (s.estimatedOneRepMax ?? 0) > last.allTimeBest.oneRepMax);
+              ((s.weight as number) > last.allTimeBest.weight ||
+                ((s.estimatedOneRepMax as number) ?? 0) > last.allTimeBest.oneRepMax);
 
             return <SetRow key={s.id} set={s} isPr={isPr} onEdit={editSet} onDelete={removeSet} />;
           })}
@@ -125,7 +125,7 @@ function SetRow({
   onEdit,
   onDelete,
 }: {
-  set: WorkoutExercise["sets"][number];
+  set: any;
   isPr: boolean;
   onEdit: (setId: number, field: "weight" | "reps", value: number) => void;
   onDelete: (setId: number) => void;

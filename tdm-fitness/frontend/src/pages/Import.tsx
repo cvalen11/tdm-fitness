@@ -3,7 +3,7 @@ import { Upload, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { api } from "../lib/api";
 import type { CsvPreviewResponse } from "../lib/types";
 
-type ImportKind = "weight" | "workouts";
+type ImportKind = "weight" | "workouts" | "food";
 
 export default function Import() {
   const [kind, setKind] = useState<ImportKind>("weight");
@@ -32,7 +32,11 @@ export default function Import() {
 
     try {
       const result =
-        kind === "weight" ? await api.previewWeightCsv(text) : await api.previewWorkoutCsv(text);
+        kind === "weight"
+          ? await api.previewWeightCsv(text)
+          : kind === "workouts"
+          ? await api.previewWorkoutCsv(text)
+          : await api.previewFoodCsv(text);
       setPreview(result);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to preview CSV");
@@ -47,7 +51,9 @@ export default function Import() {
       const result =
         kind === "weight"
           ? await api.commitWeightCsv(csvText, skipDuplicates)
-          : await api.commitWorkoutCsv(csvText, skipDuplicates);
+          : kind === "workouts"
+          ? await api.commitWorkoutCsv(csvText, skipDuplicates)
+          : await api.commitFoodCsv(csvText, skipDuplicates);
       setCommitResult(result);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Import failed");
@@ -56,14 +62,14 @@ export default function Import() {
     }
   }
 
-  const hasInvalid = (preview?.invalidRows ?? 0) > 0;
+  const hasInvalid = ((preview?.invalidRows ?? 0) as number) > 0;
 
   return (
     <div className="p-4 pb-24">
       <h1 className="mb-4 text-xl font-bold text-chalk-100">Import CSV</h1>
 
       <div className="mb-4 flex gap-2">
-        {(["weight", "workouts"] as ImportKind[]).map((k) => (
+        {(["weight", "workouts", "food"] as ImportKind[]).map((k) => (
           <button
             key={k}
             onClick={() => {
@@ -82,6 +88,13 @@ export default function Import() {
       <div className="mb-4 rounded-xl border border-graphite-700 bg-graphite-900 p-3 text-xs text-chalk-500">
         {kind === "weight" ? (
           <p>Expected columns: <code className="text-chalk-300">date, weight, notes</code></p>
+        ) : kind === "food" ? (
+          <p>
+            Expected columns:{" "}
+            <code className="text-chalk-300">
+              name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs
+            </code>
+          </p>
         ) : (
           <p>
             Expected columns:{" "}
@@ -138,7 +151,7 @@ export default function Import() {
           </div>
 
           <div className="mb-4 max-h-72 space-y-1 overflow-y-auto">
-            {preview.results.map((r) => (
+            {preview.results?.map((r: any) => (
               <div
                 key={r.row}
                 className="flex items-start gap-2 rounded-lg border border-graphite-700 px-3 py-2 text-xs"
@@ -173,7 +186,7 @@ export default function Import() {
             </p>
           ) : (
             <>
-              {preview.duplicateRows > 0 && (
+              {(typeof preview.duplicateRows === 'number' ? (preview.duplicateRows as number) > 0 : false) && (
                 <label className="mb-3 flex items-center gap-2 text-sm text-chalk-300">
                   <input
                     type="checkbox"

@@ -1,11 +1,11 @@
 #!/bin/sh
 set -e
 
-echo "Applying database migrations..."
-node dist/db/migrate.js
+# Run migrations first
+npm run db:migrate
 
-echo "Seeding exercise library (skips rows that already exist)..."
-node dist/db/seed.js
+# Run seed data
+npm run db:seed
 
-echo "Starting server..."
-exec node dist/index.js
+# Start server
+npm run start

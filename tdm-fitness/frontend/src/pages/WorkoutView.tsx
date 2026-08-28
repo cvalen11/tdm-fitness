@@ -74,7 +74,7 @@ export default function WorkoutView() {
   if (error) return <p className="p-6 text-red-400">{error}</p>;
   if (!workout) return <p className="p-6 text-chalk-500">Loading...</p>;
 
-  const usedExerciseIds = new Set(workout.workoutExercises.map((we) => we.exerciseId));
+  const usedExerciseIds = new Set(workout.workoutExercises?.map((we: any) => we.exerciseId) ?? []);
   const pickerOptions = availableExercises.filter((e) => !usedExerciseIds.has(e.id));
 
   return (
@@ -108,7 +108,7 @@ export default function WorkoutView() {
       </p>
 
       <div className="mt-4 space-y-3">
-        {workout.workoutExercises.map((we) => (
+        {workout.workoutExercises?.map((we: any) => (
           <ExerciseTracker
             key={we.id}
             workoutExercise={we}
