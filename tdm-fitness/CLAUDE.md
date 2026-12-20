@@ -23,6 +23,12 @@ Full stack (run in the repo root `tdm-fitness/`; needs `.env` from `.env.example
 - `docker compose up --build`
 - Never run `docker compose down -v`: the `pgdata` volume holds all real data.
 
+Deploy to the home server (Portainer stack `tdm-fitness` on 192.168.1.88, from the repo root `tdm-fitness/`):
+- `.\deploy.ps1`: builds the image on this PC, backs up the DB to `~/tdm-backups` on the server (newest 10 kept), ships the image plus `docker-compose.yml` to `~/tdm-deploy`, recreates only the app container, and waits for it to report healthy. Use `-SkipBackup` to skip the backup.
+- `.\deploy.ps1 -Rollback`: restores the previously deployed image (`tdm-fitness-app:previous`). It does not undo migrations.
+- It needs SSH key access as `immichuser`, who is in the docker group. The stack's `POSTGRES_*` env lives in `~/tdm-deploy/stack.env` on the server.
+- Portainer's Git stack builds from GitHub `main`, so push before (or after) deploying, or a Portainer "Pull and redeploy" will roll the code back.
+
 There is no test runner, linter or ESLint config at the moment. Use `npm run build` in each package to type-check.
 
 ## Architecture
