@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, ChevronRight, Pencil, PenLine, Search, Star } from "lucide-react";
+import { Camera, Check, ChevronRight, Pencil, PenLine, ScanLine, Search, Star } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import type { Food, FoodDraft, FoodInput, Meal, RecentFood } from "../../lib/types";
 import { MEAL_LABELS, describeAmount, fmt, foodFacts, foodTitle, foodToInput } from "../../lib/nutrition";
-import { readBarcodeFromPhoto } from "../../lib/barcode";
+import { readBarcodeFromPhoto, canScanLive } from "../../lib/barcode";
+import LiveScanner from "./LiveScanner";
 import Sheet from "./Sheet";
 import FoodForm from "./FoodForm";
 import AmountDialog, { type AmountValues } from "./AmountDialog";
@@ -384,6 +385,10 @@ function ScanTab({
   onDraft: (d: FoodDraft) => void;
   onNotFound: (barcode: string) => void;
 }) {
+  // Live camera scanning needs HTTPS; over plain HTTP fall back to a photo.
+  const live = canScanLive();
+  const [mode, setMode] = useState<"live" | "photo">(live ? "live" : "photo");
+  const [scanning, setScanning] = useState(live);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -402,6 +407,13 @@ function ScanTab({
       if (e instanceof ApiError && e.status === 404) onNotFound(barcode);
       else setError(e instanceof Error ? e.message : "Lookup failed");
     }
+  }
+
+  function scanAgain() {
+    setError(null);
+    setStatus(null);
+    setMode("live");
+    setScanning(true);
   }
 
   async function onPhoto(file: File | undefined) {
@@ -430,26 +442,70 @@ function ScanTab({
 
   return (
     <div>
-      <label
-        className={`flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-iron-600 py-8 text-iron-400 active:bg-graphite-800 ${
-          busy ? "pointer-events-none opacity-50" : ""
-        }`}
-      >
-        <Camera size={32} />
-        <span className="font-medium">Take a photo of the barcode</span>
-        <span className="text-xs text-chalk-500">Fill the frame with the barcode, straight on</span>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => onPhoto(e.target.files?.[0])}
+      {mode === "live" && scanning && (
+        <LiveScanner
+          onDetected={(barcode) => {
+            setScanning(false);
+            setCode(barcode);
+            setError(null);
+            lookup(barcode);
+          }}
+          onError={(message) => {
+            setScanning(false);
+            setMode("photo");
+            setError(message);
+          }}
         />
-      </label>
+      )}
+
+      {mode === "live" && !scanning && (
+        <button
+          onClick={scanAgain}
+          className="flex w-full flex-col items-center gap-2 rounded-xl border border-dashed border-iron-600 py-8 text-iron-400 active:bg-graphite-800"
+        >
+          <ScanLine size={32} />
+          <span className="font-medium">Scan another barcode</span>
+        </button>
+      )}
+
+      {mode === "photo" && (
+        <label
+          className={`flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-iron-600 py-8 text-iron-400 active:bg-graphite-800 ${
+            busy ? "pointer-events-none opacity-50" : ""
+          }`}
+        >
+          <Camera size={32} />
+          <span className="font-medium">Take a photo of the barcode</span>
+          <span className="text-xs text-chalk-500">Fill the frame with the barcode, straight on</span>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => onPhoto(e.target.files?.[0])}
+          />
+        </label>
+      )}
 
       {status && <p className="mt-3 text-center text-sm text-chalk-300">{status}</p>}
       {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+
+      <div className="mt-2 text-center text-xs">
+        {mode === "live" ? (
+          <button onClick={() => { setScanning(false); setMode("photo"); }} className="text-chalk-500 underline">
+            Use a photo instead
+          </button>
+        ) : live ? (
+          <button onClick={scanAgain} className="text-iron-400 underline">
+            Back to live scanning
+          </button>
+        ) : (
+          <p className="text-chalk-500">
+            Live scanning works when the app is opened over https://
+          </p>
+        )}
+      </div>
 
       <form
         className="mt-5 flex gap-2"

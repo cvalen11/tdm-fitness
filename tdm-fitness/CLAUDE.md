@@ -22,6 +22,7 @@ Frontend (run in `frontend/`):
 Full stack (run in the repo root `tdm-fitness/`; needs `.env` from `.env.example`):
 - `docker compose up --build`
 - Never run `docker compose down -v`: the `pgdata` volume holds all real data.
+- HTTPS (needed for live barcode scanning on a phone) is not part of this repo. The home server runs Tailscale on the host, with `tailscale serve --bg --https=8443 http://127.0.0.1:4000`, so the app is at `https://<machine>.<tailnet>.ts.net:8443` for tailnet devices only. Port 443 is taken by another service there. Never use `tailscale funnel`: it would make the app public, and the app has no authentication.
 
 Deploy to the home server (Portainer stack `tdm-fitness` on 192.168.1.88, from the repo root `tdm-fitness/`):
 - `.\deploy.ps1`: builds the image on this PC, backs up the DB to `~/tdm-backups` on the server (newest 10 kept), ships the image plus `docker-compose.yml` to `~/tdm-deploy`, recreates only the app container, and waits for it to report healthy. Use `-SkipBackup` to skip the backup.
@@ -57,6 +58,6 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - `food_entries` snapshot the food name and scaled facts when logged. Editing an entry's amount rescales its own snapshot, never re-reading the food, so editing or deleting a food doesn't change past days (`food_id` is set null on delete).
 - `nutrition_goals` is a single row with `id = 1`.
 - Open Food Facts is only called server-side, with a generic User-Agent: v2 product API for barcodes, `search.openfoodfacts.org` for name search. Results come back as unsaved `FoodDraft`s that the user reviews in `FoodForm` before saving. Barcode lookup checks saved foods first, including UPC/EAN leading-zero variants.
-- Barcode scanning is **from a photo** (`<input type="file" capture>`), not a live camera, because the site is served over plain HTTP and live camera needs HTTPS. `frontend/src/lib/barcode.ts` uses `BarcodeDetector` when present, otherwise a lazily imported `@zxing/browser` (iOS Safari has no `BarcodeDetector`).
+- Barcode scanning is **live** (`components/nutrition/LiveScanner.tsx`: `getUserMedia` plus a frame loop; a code must be read in 2 frames in a row to be accepted). Phones only allow the camera on HTTPS, so over plain `http://<ip>:4000` the Scan tab falls back to taking a photo (`readBarcodeFromPhoto`). Decoding uses `BarcodeDetector` when present, otherwise a lazily imported `@zxing/browser` (iOS Safari has no `BarcodeDetector`).
 - `/trend` takes `end` from the client so "today" is the phone's local date, not the container's UTC.
 - Migration `0003_nutrition` drops leftover tables and enum types from an older, removed nutrition system before creating the new ones.
