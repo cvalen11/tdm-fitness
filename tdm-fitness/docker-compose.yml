@@ -68,9 +68,81 @@ services:
           memory: 256M
           cpus: "1.0"
 
+  # HTTPS front door (Caddy). Phones only allow the camera - needed for
+  # live barcode scanning - on HTTPS sites. Caddy issues the certificate
+  # from its own local certificate authority, so there's no domain or DNS
+  # involved and it works over the home network or OpenVPN. A phone trusts
+  # it after installing the root certificate once, downloaded from
+  # http://<server>:4080 (see the caddyfile config below).
+  https:
+    image: caddy:2-alpine
+    container_name: tdm-fitness-https
+    restart: unless-stopped
+    ports:
+      - "4443:4443"
+      - "4080:4080"
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    volumes:
+      # Holds Caddy's local CA. Keep it: if it's lost, Caddy makes a new CA
+      # and every phone has to install the new root certificate again.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.5"
+
 volumes:
   # Named volume - this is where all workout/weight data actually lives.
   # It survives container recreation, image rebuilds, and `docker compose
   # down` (but NOT `docker compose down -v`, which deletes volumes - avoid
   # the -v flag unless you actually want to wipe the database).
   pgdata:
+  caddy_data:
+  caddy_config:
+
+configs:
+  # HTTPS_HOST is the address phones use to reach the server (default: the
+  # home server's LAN IP). Docker Compose fills it in before Caddy reads this.
+  caddyfile:
+    content: |
+      {
+        # No SNI is sent when connecting to an IP address, so tell Caddy
+        # which certificate to use in that case.
+        default_sni ${HTTPS_HOST:-192.168.1.88}
+        skip_install_trust
+        auto_https disable_redirects
+      }
+
+      https://${HTTPS_HOST:-192.168.1.88}:4443 {
+        tls internal
+        encode gzip
+        reverse_proxy app:4000
+      }
+
+      # Plain-HTTP page to download the root certificate onto a phone.
+      http://:4080 {
+        handle /tdm-fitness-ca.crt {
+          root * /data/caddy/pki/authorities/local
+          rewrite * /root.crt
+          header Content-Type application/x-x509-ca-cert
+          file_server
+        }
+        handle {
+          header Content-Type "text/html; charset=utf-8"
+          respond `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>TDM Fitness certificate</title></head>
+      <body style="font-family:-apple-system,sans-serif;background:#0f1113;color:#f2f1ed;padding:24px;line-height:1.5">
+      <h1 style="font-size:22px">TDM Fitness - secure connection setup</h1>
+      <p>Do this once per phone so it trusts <b>https://${HTTPS_HOST:-192.168.1.88}:4443</b>.</p>
+      <p><a href="/tdm-fitness-ca.crt" style="display:inline-block;background:#5c7fa0;color:#0f1113;padding:12px 18px;border-radius:8px;font-weight:600;text-decoration:none">1. Download certificate</a></p>
+      <p>2. Tap <b>Allow</b>, then open <b>Settings &gt; Profile Downloaded &gt; Install</b>.</p>
+      <p>3. Open <b>Settings &gt; General &gt; About &gt; Certificate Trust Settings</b> and turn on <b>Caddy Local Authority</b>.</p>
+      <p>4. Open <a href="https://${HTTPS_HOST:-192.168.1.88}:4443" style="color:#7f9cb8">https://${HTTPS_HOST:-192.168.1.88}:4443</a></p>
+      </body></html>` 200
+        }
+      }

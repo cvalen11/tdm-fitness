@@ -22,10 +22,12 @@ Frontend (run in `frontend/`):
 Full stack (run in the repo root `tdm-fitness/`; needs `.env` from `.env.example`):
 - `docker compose up --build`
 - Never run `docker compose down -v`: the `pgdata` volume holds all real data.
-- HTTPS (needed for live barcode scanning on a phone) is not part of this repo. The home server runs Tailscale on the host, with `tailscale serve --bg --https=8443 http://127.0.0.1:4000`, so the app is at `https://<machine>.<tailnet>.ts.net:8443` for tailnet devices only. Port 443 is taken by another service there. Never use `tailscale funnel`: it would make the app public, and the app has no authentication.
+- HTTPS (needed for live barcode scanning on a phone, since the camera requires HTTPS) has two routes, and both stay:
+  - **Caddy** (`https` service in `docker-compose.yml`, config inline under `configs:`) serves `https://${HTTPS_HOST}:4443`, default `192.168.1.88`, with a certificate from its own local CA (`tls internal`). This works on home wifi and over OpenVPN. A phone must install the root certificate once, from the page at `http://<server>:4080`. The CA lives in the `caddy_data` volume; losing it means reinstalling the root on every phone. `default_sni` is required because clients send no SNI when connecting to an IP.
+  - **Tailscale Serve** on the server host (not in this repo): `tailscale serve --bg --https=8443 http://127.0.0.1:4000`, so the app is also at `https://<machine>.<tailnet>.ts.net:8443`, tailnet-only. Never use `tailscale funnel`: it would make the app public, and the app has no authentication.
 
 Deploy to the home server (Portainer stack `tdm-fitness` on 192.168.1.88, from the repo root `tdm-fitness/`):
-- `.\deploy.ps1`: builds the image on this PC, backs up the DB to `~/tdm-backups` on the server (newest 10 kept), ships the image plus `docker-compose.yml` to `~/tdm-deploy`, recreates only the app container, and waits for it to report healthy. Use `-SkipBackup` to skip the backup.
+- `.\deploy.ps1`: builds the image on this PC, backs up the DB to `~/tdm-backups` on the server (newest 10 kept), ships the image plus `docker-compose.yml` to `~/tdm-deploy`, recreates only the app (and the Caddy `https` container if its config changed), and waits for it to report healthy. Use `-SkipBackup` to skip the backup.
 - `.\deploy.ps1 -Rollback`: restores the previously deployed image (`tdm-fitness-app:previous`). It does not undo migrations.
 - It needs SSH key access as `immichuser`, who is in the docker group. The stack's `POSTGRES_*` env lives in `~/tdm-deploy/stack.env` on the server.
 - Portainer's Git stack builds from GitHub `main`, so push before (or after) deploying, or a Portainer "Pull and redeploy" will roll the code back.

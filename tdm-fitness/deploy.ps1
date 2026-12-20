@@ -9,7 +9,8 @@
   3. Tags the image currently running on the server as
      tdm-fitness-app:previous, so -Rollback can restore it.
   4. Copies the new image and docker-compose.yml to the server.
-  5. Recreates only the app container (Postgres keeps running; data
+  5. Recreates only the app container, plus the Caddy HTTPS container
+     if its config changed (Postgres keeps running; data
      lives in the tdm-fitness_pgdata volume and is never touched).
   6. Waits for the container's health check and prints the logs if it fails.
 
@@ -54,7 +55,7 @@ function Invoke-Remote([string]$Script) {
 
 $WaitForHealthy = @"
 cd ~/$RemoteDir
-docker compose -p $Project --env-file stack.env up -d --no-build --no-deps app
+docker compose -p $Project --env-file stack.env up -d --no-build --no-deps app https
 echo 'Waiting for the app to report healthy (first boot runs migrations)...'
 for i in `$(seq 1 40); do
   s=`$(docker inspect -f '{{.State.Health.Status}}' $Project-app 2>/dev/null || echo missing)
