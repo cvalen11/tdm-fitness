@@ -8,6 +8,7 @@ const types: { type: WorkoutType; blurb: string }[] = [
   { type: "Push", blurb: "Chest, shoulders, triceps" },
   { type: "Pull", blurb: "Back, biceps, rear delts" },
   { type: "Legs", blurb: "Quads, hamstrings, glutes" },
+  { type: "Upper", blurb: "Push + Pull in one session" },
 ];
 
 export default function StartWorkout() {
@@ -21,7 +22,13 @@ export default function StartWorkout() {
     try {
       // Created immediately, not just held in local state, so a closed
       // tab or dead phone battery mid-workout doesn't lose anything.
-      const workout = await api.createWorkout({ date: todayIso(), workoutType: type });
+      // useDefaults pre-adds this type's default exercises with last
+      // session's weights (reps blank) and a note of last session's reps.
+      const workout = await api.createWorkout({
+        date: todayIso(),
+        workoutType: type,
+        useDefaults: true,
+      });
       navigate(`/workout/${workout.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to start workout");

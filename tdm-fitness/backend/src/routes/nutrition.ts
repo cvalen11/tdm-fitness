@@ -1,506 +1,573 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { foods, foodEntries, goals } from "../db/schema.js";
-import { foodSchema, foodEntrySchema, goalsSchema } from "../lib/validation.js";
-import { calculateNutrientSnapshots } from "../lib/nutrition-utils.js";
-import { z, ZodError } from "zod";
-import { eq, ilike } from "drizzle-orm";
-
-// Re-export for tests and external use
-export { z, ZodError as ZodErrorType, calculateNutrientSnapshots };
-
-// Export utility functions for testing
-export { fetchOpenFoodFacts, nutrient_to_kcal, parseNutrientValue };
+import { foods, foodEntries, nutritionGoals, weightEntries } from "../db/schema.js";
+import {
+  MEALS,
+  type Meal,
+  type AmountUnit,
+  type Facts,
+  factsFromRow,
+  factsToRow,
+  round,
+  scaleFacts,
+  servingsFor,
+  sumFacts,
+} from "../lib/nutrition.js";
+import { lookupBarcode, searchProducts, OffUnavailableError } from "../lib/openFoodFacts.js";
 
 export const nutritionRouter = Router();
 
-/**
- * Helper to fetch from Open Food Facts
- * Note: Open Food Facts uses a specific structure.
- * We map their results to our internal format.
- */
-async function fetchOpenFoodFacts(barcode: string): Promise<{ error: string; name: string; source: "open_food_facts"; barcode: string; baseUnit: string; servingSize: number; servingDescription: string; calories: number | null; protein: number | null; carbs: number | null; fat: number | null } | null> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BARCODE_RE = /^\d{6,32}$/;
 
-  try {
-    const response = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`, {
-      signal: controller.signal,
-    });
+// --- Validation helpers (hand-rolled, like the rest of the API) ---
 
-    clearTimeout(timeoutId);
+class ValidationError extends Error {}
 
-    // Handle 404 - product not found in Open Food Facts
-    if (response.status === 404) {
-      return { error: "not_found", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    // Handle server errors (5xx)
-    if (response.status >= 500) {
-      return { error: "service_unavailable", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    // Handle client errors (4xx) other than 404
-    if (response.status >= 400 && response.status < 500) {
-      return { error: "malformed_response", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    if (!response.ok) {
-      return { error: "service_unavailable", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    // Parse JSON response
-    let data;
-    try {
-      data = await response.json();
-    } catch (parseError) {
-      console.error("Open Food Facts JSON parse error:", parseError);
-      return { error: "malformed_response", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    // Validate response structure
-    if (!data.ok || !data.product || typeof data.product !== 'object') {
-      return { error: "malformed_response", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    const product = data.product;
-    const nutrients = product.nutriments || {};
-
-    // Validate product name exists
-    if (!product.product_name || typeof product.product_name !== 'string' || product.product_name.trim() === '') {
-      return null;
-    }
-
-    // Parse and validate serving information
-    const servingSize = Number(product.serving_size);
-    if (isNaN(servingSize) || servingSize <= 0) {
-      return null;
-    }
-
-    // Parse nutritional values - convert to numbers and validate they are valid numbers
-    const calories = nutrient_to_kcal(nutrients.energy_100g_kj);
-    const protein = parseNutrientValue(nutrients.protein_100g);
-    const carbs = parseNutrientValue(nutrients.carbohydrates_100g);
-    const fat = parseNutrientValue(nutrients.fat_100g);
-
-    // Only return the food if we have valid data
-    // Missing nutritional values must be null (unavailable), not 0
-    return {
-      error: "" as const,
-      name: product.product_name.trim(),
-      source: "open_food_facts" as const,
-      barcode: barcode,
-      baseUnit: "g",
-      servingSize: servingSize,
-      servingDescription: `${servingSize}g`,
-      calories: calories,
-      protein: protein,
-      carbs: carbs,
-      fat: fat,
-    };
-  } catch (err) {
-    clearTimeout(timeoutId);
-
-    // Handle timeout
-    if (err instanceof Error && err.name === 'AbortError') {
-      console.error("Open Food Facts timeout:", err);
-      return { error: "timeout", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-    }
-
-    // Handle other errors
-    console.error("Open Food Facts fetch error:", err);
-    return { error: "service_unavailable", name: "", source: "open_food_facts", barcode, baseUnit: "g", servingSize: 100, servingDescription: "", calories: null, protein: null, carbs: null, fat: null };
-  }
+function fail(message: string): never {
+  throw new ValidationError(message);
 }
 
-/**
- * Parse a nutrient value from Open Food Facts.
- * Returns null for missing or invalid values.
- */
-function parseNutrientValue(value: string | number | undefined): number | null {
-  if (value === undefined || value === null) {
-    return null;
-  }
-
-  const numValue = Number(value);
-  if (isNaN(numValue)) {
-    return null;
-  }
-
-  return numValue;
+function handleError(res: Response, err: unknown, what: string) {
+  if (err instanceof ValidationError) return res.status(400).json({ error: err.message });
+  if (err instanceof OffUnavailableError) return res.status(503).json({ error: err.message });
+  console.error(`Failed to ${what}:`, err);
+  res.status(500).json({ error: `Failed to ${what}` });
 }
 
-/**
- * Convert kJ to kcal (divide by 4.184).
- * Returns null for missing or invalid values.
- */
-function nutrient_to_kcal(kj: string | number | undefined): number | null {
-  const parsed = parseNutrientValue(kj);
-  return parsed !== null ? parsed / 4.184 : null;
+function optionalNumber(v: unknown, field: string): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) fail(`${field} must be a number of 0 or more`);
+  return n;
 }
 
-/**
- * GET /api/nutrition/foods/:id
- * Retrieve a single food by ID.
- */
-nutritionRouter.get("/foods/:id", async (req, res) => {
-  try {
-    const foodId = parseInt(req.params.id, 10);
+function requiredNumber(v: unknown, field: string): number {
+  const n = optionalNumber(v, field);
+  if (n === null) fail(`${field} is required`);
+  return n;
+}
 
-    // Validate ID is a positive integer
-    if (isNaN(foodId) || foodId <= 0) {
-      return res.status(400).json({ error: "Invalid food ID" });
-    }
+function optionalText(v: unknown, field: string, max: number): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") fail(`${field} must be text`);
+  const t = v.trim();
+  if (t.length > max) fail(`${field} must be at most ${max} characters`);
+  return t || null;
+}
 
-    const food = await db.query.foods.findFirst({
-      where: (foods, { eq }) => eq(foods.id, foodId),
-    });
+function parseDate(v: unknown, field = "date"): string {
+  if (typeof v !== "string" || !DATE_RE.test(v)) fail(`${field} must be YYYY-MM-DD`);
+  return v;
+}
 
-    if (!food) {
-      return res.status(404).json({ error: "Food not found" });
-    }
+function parseMeal(v: unknown): Meal {
+  if (!MEALS.includes(v as Meal)) fail(`meal must be one of ${MEALS.join(", ")}`);
+  return v as Meal;
+}
 
-    res.json(food);
-  } catch (err) {
-    console.error("Failed to fetch food:", err);
-    res.status(500).json({ error: "Failed to fetch food" });
+function parseUnit(v: unknown): AmountUnit {
+  if (v !== "serving" && v !== "g") fail('unit must be "serving" or "g"');
+  return v;
+}
+
+function parseAmount(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) fail("amount must be more than 0");
+  return n;
+}
+
+/** Validates a food body. partial = PATCH (only fields present). */
+function parseFoodInput(body: Record<string, unknown>, partial: boolean) {
+  const out: Partial<typeof foods.$inferInsert> = {};
+  const has = (k: string) => body[k] !== undefined;
+
+  if (!partial || has("name")) {
+    const name = optionalText(body.name, "name", 200);
+    if (!name) fail("name is required");
+    out.name = name;
   }
-});
+  if (has("brand")) out.brand = optionalText(body.brand, "brand", 200);
+  if (has("barcode")) {
+    const barcode = optionalText(body.barcode, "barcode", 32);
+    if (barcode !== null && !BARCODE_RE.test(barcode)) fail("barcode must be 6-32 digits");
+    out.barcode = barcode;
+  }
+  if (has("source")) {
+    if (body.source !== "manual" && body.source !== "open_food_facts") fail("invalid source");
+    out.source = body.source;
+  }
+  if (has("servingLabel")) out.servingLabel = optionalText(body.servingLabel, "servingLabel", 100) ?? "1 serving";
+  if (has("servingGrams")) {
+    const g = optionalNumber(body.servingGrams, "servingGrams");
+    if (g === 0) fail("servingGrams must be more than 0, or left empty");
+    out.servingGrams = g === null ? null : String(g);
+  }
+  if (!partial || has("calories")) out.calories = String(requiredNumber(body.calories, "calories"));
+  for (const k of ["protein", "carbs", "fat"] as const) {
+    if (!partial || has(k)) out[k] = String(optionalNumber(body[k], k) ?? 0);
+  }
+  for (const k of ["fiber", "sugar"] as const) {
+    if (has(k)) {
+      const n = optionalNumber(body[k], k);
+      out[k] = n === null ? null : String(n);
+    }
+  }
+  if (has("isFavorite")) out.isFavorite = Boolean(body.isFavorite);
+  return out;
+}
 
-/**
- * GET /api/nutrition/foods
- * List all foods in the local library.
- */
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: string }).code === "23505";
+}
+
+/** UPC-A (12 digits) and EAN-13 (leading 0) are the same product. */
+function barcodeVariants(code: string): string[] {
+  const stripped = code.replace(/^0+/, "");
+  return Array.from(new Set([code, stripped, `0${stripped}`, `00${stripped}`].filter((c) => c.length >= 6)));
+}
+
+// --- Foods ---
+
+// GET /api/nutrition/foods?q=&favorites=true - your saved foods.
 nutritionRouter.get("/foods", async (req, res) => {
   try {
-    const allFoods = await db.select().from(foods);
-    res.json(allFoods);
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    const conditions = [];
+    if (q) conditions.push(or(ilike(foods.name, `%${q}%`), ilike(foods.brand, `%${q}%`)));
+    if (req.query.favorites === "true") conditions.push(eq(foods.isFavorite, true));
+
+    const rows = await db
+      .select()
+      .from(foods)
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(desc(foods.isFavorite), asc(foods.name))
+      .limit(100);
+    res.json(rows);
   } catch (err) {
-    console.error("Failed to fetch foods:", err);
-    res.status(500).json({ error: "Failed to fetch food library" });
+    handleError(res, err, "fetch foods");
   }
 });
 
-/**
- * POST /api/nutrition/foods
- * Create a new food in the library.
- */
+// GET /api/nutrition/foods/recent - foods you logged most recently, each
+// with the amount/unit you used last time (for one-tap re-logging).
+nutritionRouter.get("/foods/recent", async (_req, res) => {
+  try {
+    const lastLogged = sql<string>`max(${foodEntries.createdAt})`;
+    const recent = await db
+      .select({ food: foods })
+      .from(foodEntries)
+      .innerJoin(foods, eq(foodEntries.foodId, foods.id))
+      .groupBy(foods.id)
+      .orderBy(desc(lastLogged))
+      .limit(20);
+
+    const ids = recent.map((r) => r.food.id);
+    const lastUse = new Map<number, { amount: number; unit: AmountUnit; meal: Meal }>();
+    if (ids.length) {
+      const entries = await db
+        .select({
+          foodId: foodEntries.foodId,
+          amount: foodEntries.amount,
+          unit: foodEntries.unit,
+          meal: foodEntries.meal,
+        })
+        .from(foodEntries)
+        .where(inArray(foodEntries.foodId, ids))
+        .orderBy(desc(foodEntries.createdAt));
+      for (const e of entries) {
+        if (e.foodId !== null && !lastUse.has(e.foodId)) {
+          lastUse.set(e.foodId, { amount: Number(e.amount), unit: e.unit, meal: e.meal });
+        }
+      }
+    }
+
+    res.json(recent.map((r) => ({ ...r.food, lastUse: lastUse.get(r.food.id) ?? null })));
+  } catch (err) {
+    handleError(res, err, "fetch recent foods");
+  }
+});
+
+nutritionRouter.get("/foods/:id", async (req, res) => {
+  try {
+    const food = await db.query.foods.findFirst({ where: eq(foods.id, Number(req.params.id)) });
+    if (!food) return res.status(404).json({ error: "Food not found" });
+    res.json(food);
+  } catch (err) {
+    handleError(res, err, "fetch food");
+  }
+});
+
+// POST /api/nutrition/foods - save a food (manual, or a reviewed draft from
+// a scan/search). 409 if the barcode already belongs to a saved food.
 nutritionRouter.post("/foods", async (req, res) => {
   try {
-    const parsedData = foodSchema.parse(req.body);
-    // Convert numeric values to strings for database
-    const newFood = await db.insert(foods).values({
-      name: parsedData.name,
-      source: parsedData.source as "custom" | "open_food_facts",
-      barcode: parsedData.barcode,
-      baseUnit: parsedData.baseUnit,
-      servingSize: String(parsedData.servingSize),
-      servingDescription: parsedData.servingDescription,
-      calories: String(parsedData.calories),
-      protein: String(parsedData.protein),
-      fat: String(parsedData.fat),
-      carbs: String(parsedData.carbs),
-    }).returning();
-    res.json(newFood[0]);
+    const values = parseFoodInput(req.body ?? {}, false) as typeof foods.$inferInsert;
+    const [created] = await db.insert(foods).values(values).returning();
+    res.status(201).json(created);
   } catch (err) {
-    // Handle Zod validation errors
-    if (err instanceof ZodError) {
-      console.error("Validation error creating food:", err);
-      return res.status(400).json({ error: "Invalid food data", details: err.issues });
+    if (isUniqueViolation(err)) {
+      return res.status(409).json({ error: "A saved food already has this barcode." });
     }
-    console.error("Failed to create food:", err);
-    res.status(500).json({ error: "Internal server error" });
+    handleError(res, err, "create food");
   }
 });
 
-/**
- * GET /api/nutrition/barcode/:barcode
- * Check local DB first, then Open Food Facts.
- */
-nutritionRouter.get("/barcode/:barcode", async (req, res) => {
-  const { barcode } = req.params;
-
+nutritionRouter.patch("/foods/:id", async (req, res) => {
   try {
-    // Validate barcode format
-    if (!barcode || typeof barcode !== 'string' || barcode.trim() === '') {
-      return res.status(400).json({ error: "Invalid barcode: barcode must be a non-empty string" });
+    const updates = parseFoodInput(req.body ?? {}, true);
+    if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No fields to update" });
+    const [updated] = await db
+      .update(foods)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(foods.id, Number(req.params.id)))
+      .returning();
+    if (!updated) return res.status(404).json({ error: "Food not found" });
+    res.json(updated);
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return res.status(409).json({ error: "A saved food already has this barcode." });
     }
+    handleError(res, err, "update food");
+  }
+});
 
-    // Check barcode length (Open Food Facts expects reasonable length)
-    if (barcode.length > 50) {
-      return res.status(400).json({ error: "Invalid barcode: barcode too long" });
-    }
+// DELETE /api/nutrition/foods/:id - past log entries keep their snapshot
+// (their food_id just becomes null).
+nutritionRouter.delete("/foods/:id", async (req, res) => {
+  try {
+    const deleted = await db.delete(foods).where(eq(foods.id, Number(req.params.id))).returning();
+    if (deleted.length === 0) return res.status(404).json({ error: "Food not found" });
+    res.status(204).send();
+  } catch (err) {
+    handleError(res, err, "delete food");
+  }
+});
 
-    // Validate barcode contains only valid characters (numbers and letters)
-    const barcodeRegex = /^[a-zA-Z0-9-]+$/;
-    if (!barcodeRegex.test(barcode)) {
-      return res.status(400).json({ error: "Invalid barcode: barcode contains invalid characters" });
-    }
+// --- Barcode + online search (Open Food Facts) ---
 
-    // 1. Check Local DB
-    const localFood = await db.query.foods.findFirst({
-      where: (foods, { ilike: ilike }) => ilike(foods.barcode, barcode),
+// GET /api/nutrition/barcode/:code - saved foods first, then Open Food
+// Facts. Online results are returned as an unsaved draft to review.
+nutritionRouter.get("/barcode/:code", async (req, res) => {
+  try {
+    const code = req.params.code.trim();
+    if (!BARCODE_RE.test(code)) fail("Barcode must be 6-32 digits");
+
+    const local = await db.query.foods.findFirst({
+      where: inArray(foods.barcode, barcodeVariants(code)),
     });
+    if (local) return res.json({ found: "local", food: local });
 
-    if (localFood) {
-      return res.json({ source: "local", data: localFood });
+    const draft = await lookupBarcode(code);
+    if (!draft) {
+      return res.status(404).json({
+        error: "This barcode isn't in Open Food Facts. You can enter the food manually.",
+        barcode: code,
+      });
     }
-
-    // 2. Check Open Food Facts
-    const offFood = await fetchOpenFoodFacts(barcode);
-
-    // Check if fetch returned an error object
-    if (offFood && typeof offFood === 'object' && 'error' in offFood) {
-      switch (offFood.error) {
-        case 'not_found':
-          return res.status(404).json({ error: "Product not found in Open Food Facts" });
-        case 'timeout':
-          return res.status(503).json({ error: "Open Food Facts request timed out" });
-        case 'malformed_response':
-          return res.status(503).json({ error: "Invalid response from Open Food Facts" });
-        case 'service_unavailable':
-          return res.status(503).json({ error: "Open Food Facts service is currently unavailable" });
-      }
-    }
-
-    // Auto-persist Open Food Facts product to database
-    if (offFood && typeof offFood === 'object') {
-      try {
-        const persistedFood = await db.insert(foods).values({
-          name: (offFood as any).name,
-          source: (offFood as any).source,
-          barcode: (offFood as any).barcode,
-          baseUnit: (offFood as any).baseUnit,
-          servingSize: String((offFood as any).servingSize),
-          servingDescription: (offFood as any).servingDescription,
-          calories: String((offFood as any).calories),
-          protein: String((offFood as any).protein),
-          fat: String((offFood as any).fat),
-          carbs: String((offFood as any).carbs),
-        }).returning();
-
-        return res.json({ source: "open_food_facts", data: persistedFood[0] });
-      } catch (persistErr) {
-        console.error("Failed to persist Open Food Facts food:", persistErr);
-        // Don't fail the response if persistence fails
-        return res.json({ source: "open_food_facts", data: offFood, persisted: false });
-      }
-    }
-
-    // Fallback for local DB only
-    res.status(404).json({ message: "Food not found in local database or online" });
+    res.json({ found: "online", draft });
   } catch (err) {
-    console.error("Barcode lookup error:", err);
-    res.status(500).json({ error: "Error during barcode lookup" });
-  }
-
-});
-
-/**
- * GET /api/nutrition/entries
- * List all food entries.
- */
-nutritionRouter.get("/entries", async (req, res) => {
-  try {
-    const entries = await db.select().from(foodEntries);
-    res.json(entries);
-  } catch (err) {
-    console.error("Failed to fetch food entries:", err);
-    res.status(500).json({ error: "Failed to fetch food entries" });
+    handleError(res, err, "look up barcode");
   }
 });
 
-/**
- * GET /api/nutrition/goals
- * Retrieve nutrition goals.
- */
-nutritionRouter.get("/goals", async (_req, res) => {
+// GET /api/nutrition/search?q= - search Open Food Facts by name. Results
+// whose barcode is already saved carry existingFoodId.
+nutritionRouter.get("/search", async (req, res) => {
   try {
-    const goal = await db.query.goals.findFirst({
-      where: (goals, { eq }) => eq(goals.id, 1),
-    });
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (q.length < 2) fail("Type at least 2 characters to search");
 
-    // If no goal exists, return default goals
-    const goals = goal || {
-      id: 1,
-      calories: 2000,
-      protein: 150,
-      fat: 65,
-      carbs: 250,
-    };
+    const drafts = await searchProducts(q);
+    const barcodes = drafts.map((d) => d.barcode).filter((b): b is string => !!b);
+    const saved = barcodes.length
+      ? await db
+          .select({ id: foods.id, barcode: foods.barcode })
+          .from(foods)
+          .where(inArray(foods.barcode, barcodes))
+      : [];
+    const savedByBarcode = new Map(saved.map((s) => [s.barcode, s.id]));
 
-    res.json(goals);
-  } catch (err) {
-    console.error("Failed to fetch goals:", err);
-    res.status(500).json({ error: "Failed to fetch goals" });
-  }
-});
-
-/**
- * GET /api/nutrition/daily/:date
- * Retrieve daily nutrition totals and progress against goals.
- */
-nutritionRouter.get("/daily/:date", async (req, res) => {
-  try {
-    const { date } = req.params;
-
-    // Validate date format (YYYY-MM-DD)
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({ error: "Invalid date format. Use YYYY-MM-DD." });
-    }
-
-    // Parse the date and normalize to midnight local time
-    const dateObj = new Date(date);
-    const dateStr = dateObj.toISOString().split('T')[0];
-    const dateNormalized = new Date(date);
-    dateNormalized.setHours(0, 0, 0, 0);
-
-    // Verify the parsed date is valid
-    if (isNaN(dateNormalized.getTime())) {
-      return res.status(400).json({ error: "Invalid date. Could not parse correctly." });
-    }
-
-    // Get all food entries for this date (using date normalization for comparison)
-    const entries = await db.query.foodEntries.findMany({
-      where: eq(foodEntries.timestamp, dateNormalized),
-    });
-
-    // Calculate totals from entries
-    const totals = entries.reduce(
-      (acc, entry) => ({
-        calories: acc.calories + (Number(entry.snapshotCalories) || 0),
-        protein: acc.protein + (Number(entry.snapshotProtein) || 0),
-        fat: acc.fat + (Number(entry.snapshotFat) || 0),
-        carbs: acc.carbs + (Number(entry.snapshotCarbs) || 0),
-      }),
-      { calories: 0, protein: 0, fat: 0, carbs: 0 }
+    res.json(
+      drafts.map((d) => ({ ...d, existingFoodId: (d.barcode && savedByBarcode.get(d.barcode)) || null }))
     );
+  } catch (err) {
+    handleError(res, err, "search foods online");
+  }
+});
 
-    // Get nutrition goals
-    const goal = await db.query.goals.findFirst({
-      where: (goals, { eq }) => eq(goals.id, 1),
+// --- Log entries ---
+
+function entryFacts(e: typeof foodEntries.$inferSelect): Facts {
+  return factsFromRow(e);
+}
+
+// GET /api/nutrition/day/:date - a day's log grouped by meal, with meal and
+// day totals and the current goals.
+nutritionRouter.get("/day/:date", async (req, res) => {
+  try {
+    const date = parseDate(req.params.date);
+    const entries = await db
+      .select()
+      .from(foodEntries)
+      .where(eq(foodEntries.date, date))
+      .orderBy(asc(foodEntries.createdAt), asc(foodEntries.id));
+
+    // Attach each entry's food's current serving info, so the edit dialog
+    // knows whether grams are possible.
+    const foodIds = Array.from(new Set(entries.map((e) => e.foodId).filter((id): id is number => id !== null)));
+    const foodRows = foodIds.length
+      ? await db
+          .select({ id: foods.id, servingLabel: foods.servingLabel, servingGrams: foods.servingGrams })
+          .from(foods)
+          .where(inArray(foods.id, foodIds))
+      : [];
+    const foodById = new Map(foodRows.map((f) => [f.id, { servingLabel: f.servingLabel, servingGrams: f.servingGrams }]));
+    const withFood = entries.map((e) => ({ ...e, food: e.foodId === null ? null : foodById.get(e.foodId) ?? null }));
+
+    const meals = MEALS.map((meal) => {
+      const items = withFood.filter((e) => e.meal === meal);
+      return { meal, entries: items, totals: sumFacts(items.map(entryFacts)) };
     });
 
-    // If no goal exists, use defaults
-    const goals = goal || {
-      id: 1,
-      calories: 2000,
-      protein: 150,
-      fat: 65,
-      carbs: 250,
-    };
-
-    // Calculate progress and remaining values
-    const progress = {
-      calories: {
-        consumed: totals.calories,
-        goal: Number(goals.calories),
-        remaining: Number(goals.calories) - totals.calories,
-      },
-      protein: {
-        consumed: totals.protein,
-        goal: Number(goals.protein),
-        remaining: Number(goals.protein) - totals.protein,
-      },
-      fat: {
-        consumed: totals.fat,
-        goal: Number(goals.fat),
-        remaining: Number(goals.fat) - totals.fat,
-      },
-      carbs: {
-        consumed: totals.carbs,
-        goal: Number(goals.carbs),
-        remaining: Number(goals.carbs) - totals.carbs,
-      },
-    };
+    const goals = await db.query.nutritionGoals.findFirst({ where: eq(nutritionGoals.id, 1) });
 
     res.json({
-      date: dateStr,
-      totals,
-      goals,
-      progress,
-      entryCount: entries.length,
+      date,
+      meals,
+      totals: sumFacts(entries.map(entryFacts)),
+      goals: goals ?? null,
     });
   } catch (err) {
-    console.error("Failed to fetch daily nutrition:", err);
-    res.status(500).json({ error: "Failed to fetch daily nutrition" });
+    handleError(res, err, "fetch day");
   }
 });
 
-/**
- * POST /api/nutrition/entries
- * Create a new food entry for a specific meal.
- */
+// POST /api/nutrition/entries { date, meal, foodId, amount, unit } - log a
+// saved food. Nutrition is computed here and snapshotted onto the entry.
 nutritionRouter.post("/entries", async (req, res) => {
   try {
-    const parsedData = foodEntrySchema.parse(req.body);
+    const body = req.body ?? {};
+    const date = parseDate(body.date);
+    const meal = parseMeal(body.meal);
+    const amount = parseAmount(body.amount);
+    const unit = parseUnit(body.unit);
 
-    // Query the food to get its nutrition data
-    const food = await db.query.foods.findFirst({
-      where: (foods, { eq }) => eq(foods.id, parsedData.foodId),
-    });
+    const food = await db.query.foods.findFirst({ where: eq(foods.id, Number(body.foodId)) });
+    if (!food) return res.status(404).json({ error: "Food not found" });
 
-    if (!food) {
-      return res.status(404).json({ error: "Food not found" });
+    const servingGrams = food.servingGrams === null ? null : Number(food.servingGrams);
+    const servings = servingsFor(amount, unit, servingGrams);
+    if (servings === null) {
+      fail("This food has no serving weight in grams - log it in servings, or add the gram weight to the food.");
     }
 
-    // Check for duplicate entry before inserting
-    const existingEntry = await db.query.foodEntries.findFirst({
-      where: (foodEntries, { and, eq }) =>
-        and(
-          eq(foodEntries.foodId, parsedData.foodId),
-          eq(foodEntries.quantity, String(parsedData.quantity)),
-          eq(foodEntries.unit, parsedData.unit),
-          eq(foodEntries.mealType, parsedData.mealType),
-        ),
-    });
-
-    // If duplicate exists, return error
-    if (existingEntry) {
-      return res.status(400).json({ error: "Duplicate food entry already exists" });
-    }
-
-    // Calculate nutrient snapshots based on quantity and serving size
-    // Convert database numeric values (stored as strings) to numbers
-    const foodWithNumbers = {
-      ...food,
-      calories: Number(food.calories),
-      protein: Number(food.protein),
-      fat: Number(food.fat),
-      carbs: Number(food.carbs),
-      servingSize: Number(food.servingSize),
-    };
-    const snapshots = calculateNutrientSnapshots(foodWithNumbers, parsedData.quantity);
-
-    // Insert the entry with calculated snapshots
-    // Convert numeric values to strings for database
-    const newEntry = await db.insert(foodEntries).values({
-      foodId: parsedData.foodId,
-      quantity: String(parsedData.quantity),
-      unit: parsedData.unit,
-      mealType: parsedData.mealType,
-      notes: parsedData.notes,
-      snapshotCalories: String(snapshots.calories),
-      snapshotProtein: String(snapshots.protein),
-      snapshotFat: String(snapshots.fat),
-      snapshotCarbs: String(snapshots.carbs),
-      timestamp: new Date(),
-    }).returning();
-
-    res.json(newEntry[0]);
+    const facts = scaleFacts(factsFromRow(food), servings);
+    const [created] = await db
+      .insert(foodEntries)
+      .values({
+        date,
+        meal,
+        foodId: food.id,
+        foodName: food.brand ? `${food.name} (${food.brand})` : food.name,
+        amount: String(amount),
+        unit,
+        servings: String(round(servings, 3)),
+        ...factsToRow(facts),
+      })
+      .returning();
+    res.status(201).json(created);
   } catch (err) {
-    // Handle Zod validation errors
-    if (err instanceof ZodError) {
-      console.error("Validation error creating food entry:", err);
-      return res.status(400).json({ error: "Invalid food entry data", details: err.issues });
-    }
-    // Handle specific error: food not found
-    if (err instanceof Error && err.message.includes("not found")) {
-      res.status(404).json({ error: "Food not found" });
-    } else {
-      console.error("Failed to create food entry:", err);
-      res.status(500).json({ error: "Internal server error" });
-    }
+    handleError(res, err, "log food");
   }
 });
 
+// PATCH /api/nutrition/entries/:id { amount?, unit?, meal?, date? } - a new
+// amount rescales the entry's own snapshot, so later edits to the food
+// never leak into past days.
+nutritionRouter.patch("/entries/:id", async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const body = req.body ?? {};
+    const existing = await db.query.foodEntries.findFirst({ where: eq(foodEntries.id, id) });
+    if (!existing) return res.status(404).json({ error: "Entry not found" });
+
+    const updates: Partial<typeof foodEntries.$inferInsert> = {};
+    if (body.date !== undefined) updates.date = parseDate(body.date);
+    if (body.meal !== undefined) updates.meal = parseMeal(body.meal);
+
+    if (body.amount !== undefined || body.unit !== undefined) {
+      const amount = body.amount !== undefined ? parseAmount(body.amount) : Number(existing.amount);
+      const unit = body.unit !== undefined ? parseUnit(body.unit) : existing.unit;
+      const oldServings = Number(existing.servings);
+
+      // Grams per serving: from the food if it still exists, else from how
+      // this entry itself was logged.
+      let servingGrams: number | null = null;
+      if (existing.foodId !== null) {
+        const food = await db.query.foods.findFirst({ where: eq(foods.id, existing.foodId) });
+        if (food?.servingGrams) servingGrams = Number(food.servingGrams);
+      }
+      if (servingGrams === null && existing.unit === "g" && oldServings > 0) {
+        servingGrams = Number(existing.amount) / oldServings;
+      }
+
+      const servings = servingsFor(amount, unit, servingGrams);
+      if (servings === null) fail("This food has no serving weight in grams - use servings.");
+
+      const perServing = scaleFacts(entryFacts(existing), 1 / oldServings);
+      Object.assign(updates, {
+        amount: String(amount),
+        unit,
+        servings: String(round(servings, 3)),
+        ...factsToRow(scaleFacts(perServing, servings)),
+      });
+    }
+
+    if (Object.keys(updates).length === 0) return res.status(400).json({ error: "No fields to update" });
+    const [updated] = await db.update(foodEntries).set(updates).where(eq(foodEntries.id, id)).returning();
+    res.json(updated);
+  } catch (err) {
+    handleError(res, err, "update entry");
+  }
+});
+
+nutritionRouter.delete("/entries/:id", async (req, res) => {
+  try {
+    const deleted = await db
+      .delete(foodEntries)
+      .where(eq(foodEntries.id, Number(req.params.id)))
+      .returning();
+    if (deleted.length === 0) return res.status(404).json({ error: "Entry not found" });
+    res.status(204).send();
+  } catch (err) {
+    handleError(res, err, "delete entry");
+  }
+});
+
+// POST /api/nutrition/entries/copy { fromDate, toDate, meal } - copy one
+// meal's entries (e.g. yesterday's breakfast) to another day.
+nutritionRouter.post("/entries/copy", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const fromDate = parseDate(body.fromDate, "fromDate");
+    const toDate = parseDate(body.toDate, "toDate");
+    const meal = parseMeal(body.meal);
+
+    const source = await db
+      .select()
+      .from(foodEntries)
+      .where(and(eq(foodEntries.date, fromDate), eq(foodEntries.meal, meal)))
+      .orderBy(asc(foodEntries.createdAt), asc(foodEntries.id));
+
+    if (source.length === 0) {
+      return res.status(404).json({ error: `Nothing was logged for ${meal} on ${fromDate}.` });
+    }
+
+    const copies = await db
+      .insert(foodEntries)
+      .values(source.map(({ id: _id, createdAt: _c, ...rest }) => ({ ...rest, date: toDate })))
+      .returning();
+    res.status(201).json({ copied: copies.length });
+  } catch (err) {
+    handleError(res, err, "copy meal");
+  }
+});
+
+// --- Goals ---
+
+nutritionRouter.get("/goals", async (_req, res) => {
+  try {
+    const goals = await db.query.nutritionGoals.findFirst({ where: eq(nutritionGoals.id, 1) });
+    res.json(goals ?? { id: 1, calories: null, protein: null, carbs: null, fat: null, fiber: null });
+  } catch (err) {
+    handleError(res, err, "fetch goals");
+  }
+});
+
+// PUT /api/nutrition/goals { calories, protein, carbs, fat, fiber } - each
+// a whole number, or null for "no target".
+nutritionRouter.put("/goals", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const values: Record<string, number | null> = {};
+    for (const k of ["calories", "protein", "carbs", "fat", "fiber"]) {
+      const n = optionalNumber(body[k], k);
+      values[k] = n === null ? null : Math.round(n);
+    }
+    const [saved] = await db
+      .insert(nutritionGoals)
+      .values({ id: 1, ...values, updatedAt: new Date() })
+      .onConflictDoUpdate({ target: nutritionGoals.id, set: { ...values, updatedAt: new Date() } })
+      .returning();
+    res.json(saved);
+  } catch (err) {
+    handleError(res, err, "save goals");
+  }
+});
+
+// --- Trend: calories vs weight ---
+
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// GET /api/nutrition/trend?end=YYYY-MM-DD&days=60 - one point per day:
+// calories logged and body weight, each with a 7-day average (over days
+// that have data). end comes from the client so "today" is the phone's
+// local date, not the server's UTC date.
+nutritionRouter.get("/trend", async (req, res) => {
+  try {
+    const end = parseDate(req.query.end ?? new Date().toISOString().slice(0, 10), "end");
+    const days = Math.min(Math.max(Number(req.query.days) || 60, 7), 365);
+    const start = addDays(end, -(days - 1));
+    // Pull 6 extra days so the first points' 7-day averages are complete.
+    const fetchFrom = addDays(start, -6);
+
+    const calorieRows = await db
+      .select({ date: foodEntries.date, calories: sql<string>`sum(${foodEntries.calories})` })
+      .from(foodEntries)
+      .where(and(gte(foodEntries.date, fetchFrom), lte(foodEntries.date, end)))
+      .groupBy(foodEntries.date);
+    const weightRows = await db
+      .select({ date: weightEntries.date, weight: weightEntries.weight })
+      .from(weightEntries)
+      .where(and(gte(weightEntries.date, fetchFrom), lte(weightEntries.date, end), isNotNull(weightEntries.weight)));
+
+    const calByDate = new Map(calorieRows.map((r) => [r.date, Number(r.calories)]));
+    const weightByDate = new Map<string, number[]>();
+    for (const w of weightRows) {
+      weightByDate.set(w.date, [...(weightByDate.get(w.date) ?? []), Number(w.weight)]);
+    }
+    const dayWeight = (d: string) => {
+      const ws = weightByDate.get(d);
+      return ws ? ws.reduce((a, b) => a + b, 0) / ws.length : null;
+    };
+    const avg = (xs: (number | null)[]) => {
+      const v = xs.filter((x): x is number => x !== null);
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+    };
+
+    const points = [];
+    for (let i = 0; i < days; i++) {
+      const date = addDays(start, i);
+      const window = Array.from({ length: 7 }, (_, k) => addDays(date, -k));
+      const calAvg = avg(window.map((d) => calByDate.get(d) ?? null));
+      const weightAvg = avg(window.map(dayWeight));
+      points.push({
+        date,
+        calories: calByDate.has(date) ? round(calByDate.get(date)!, 0) : null,
+        caloriesAvg: calAvg === null ? null : round(calAvg, 0),
+        weight: dayWeight(date) === null ? null : round(dayWeight(date)!, 1),
+        weightAvg: weightAvg === null ? null : round(weightAvg, 1),
+      });
+    }
+
+    res.json(points);
+  } catch (err) {
+    handleError(res, err, "build nutrition trend");
+  }
+});

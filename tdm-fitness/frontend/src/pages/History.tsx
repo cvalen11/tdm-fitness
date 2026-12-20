@@ -9,6 +9,7 @@ const typeColors: Record<string, string> = {
   Push: "text-iron-400",
   Pull: "text-pr",
   Legs: "text-chalk-100",
+  Upper: "text-chalk-300",
 };
 
 export default function History() {
@@ -45,12 +46,12 @@ export default function History() {
                 <p className="text-sm tabular text-chalk-500">{formatDate(w.date)}</p>
               </div>
               <p className="mt-1 text-sm text-chalk-300">
-                {(w.exerciseNames?.length ?? 0) > 0 ? (w.exerciseNames?.join(", ") ?? "No exercises logged") : "No exercises logged"}
+                {w.exerciseNames.length > 0 ? w.exerciseNames.join(", ") : "No exercises logged"}
               </p>
               <div className="mt-2 flex gap-4 text-xs text-chalk-500">
-                <span>{w.exerciseCount ?? 0} exercises</span>
-                <span>{w.setCount ?? 0} sets</span>
-                <span className="tabular">{w.totalVolume?.toLocaleString() ?? 0} lb volume</span>
+                <span>{w.exerciseCount} exercises</span>
+                <span>{w.setCount} sets</span>
+                <span className="tabular">{w.totalVolume.toLocaleString()} lb volume</span>
               </div>
               {w.notes && <p className="mt-2 text-xs italic text-chalk-500">"{w.notes}"</p>}
             </Card>

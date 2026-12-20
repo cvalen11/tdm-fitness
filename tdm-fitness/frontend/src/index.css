@@ -14,3 +14,19 @@ body {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* Shared form styles, used by the nutrition screens. */
+@layer components {
+  .field {
+    @apply w-full rounded-lg border border-graphite-700 bg-graphite-800 px-3 py-2.5 text-chalk-100 placeholder:text-chalk-500;
+  }
+  .field-label {
+    @apply mb-1 block text-xs uppercase tracking-wide text-chalk-500;
+  }
+  .btn-primary {
+    @apply rounded-lg bg-iron-500 py-3 font-semibold text-graphite-950 active:bg-iron-600 disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply rounded-lg border border-graphite-700 py-3 font-medium text-chalk-300 active:bg-graphite-700 disabled:opacity-50;
+  }
+}

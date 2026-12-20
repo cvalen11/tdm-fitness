@@ -9,25 +9,32 @@ import {
   numeric,
   boolean,
   pgEnum,
-  uniqueIndex,
+  index,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
-export const workoutTypeEnum = pgEnum("workout_type", ["Push", "Pull", "Legs"]);
-export const baseUnitEnum = pgEnum("base_unit", ["g", "ml"]);
-export const mealTypeEnum = pgEnum("meal_type", ["breakfast", "lunch", "dinner", "snack", "other"]);
-export const foodSourceEnum = pgEnum("food_source", ["custom", "open_food_facts"]);
+// "Upper" is a workout type only (Push + Pull exercises in one session);
+// exercises themselves are always Push, Pull or Legs.
+export const workoutTypeEnum = pgEnum("workout_type", ["Push", "Pull", "Legs", "Upper"]);
 
 // --- Exercise library ---
+// Exercises live as rows, not hard-coded frontend constants, so the list
+// can grow/change without a redeploy. is_active lets us "retire" an
+// exercise without breaking historical sets that reference it.
 export const exercises = pgTable("exercises", {
   id: serial("id").primaryKey(),
   name: varchar("name", { length: 100 }).notNull(),
   workoutType: workoutTypeEnum("workout_type").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  // Default exercises are added automatically (in default_order) when a
+  // workout of this type is started, pre-filled from the last session.
+  isDefault: boolean("is_default").notNull().default(false),
+  defaultOrder: integer("default_order").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 // --- Workouts ---
+// One row per training session.
 export const workouts = pgTable("workouts", {
   id: serial("id").primaryKey(),
   date: date("date").notNull(),
@@ -37,6 +44,8 @@ export const workouts = pgTable("workouts", {
 });
 
 // --- Workout <-> Exercise join table ---
+// Lets a workout contain multiple exercises, in a chosen order, while
+// keeping exercises reusable across many workouts.
 export const workoutExercises = pgTable("workout_exercises", {
   id: serial("id").primaryKey(),
   workoutId: integer("workout_id")
@@ -46,9 +55,11 @@ export const workoutExercises = pgTable("workout_exercises", {
     .notNull()
     .references(() => exercises.id, { onDelete: "restrict" }),
   orderIndex: integer("order_index").notNull().default(0),
+  notes: text("notes"),
 });
 
 // --- Sets ---
+// The atomic unit: one row per set, individually editable/deletable.
 export const sets = pgTable("sets", {
   id: serial("id").primaryKey(),
   workoutExerciseId: integer("workout_exercise_id")
@@ -56,11 +67,14 @@ export const sets = pgTable("sets", {
     .references(() => workoutExercises.id, { onDelete: "cascade" }),
   setNumber: integer("set_number").notNull(),
   weight: numeric("weight", { precision: 6, scale: 2 }).notNull(),
-  reps: integer("reps").notNull(),
+  // Null = not done yet: sets pre-filled from last session start with
+  // last session's weight and blank reps. Stats ignore null-rep sets.
+  reps: integer("reps"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 // --- Weight tracking ---
+// Independent of workouts - body weight is logged on its own timeline.
 export const weightEntries = pgTable("weight_entries", {
   id: serial("id").primaryKey(),
   date: date("date").notNull(),
@@ -69,53 +83,73 @@ export const weightEntries = pgTable("weight_entries", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-// --- Nutrition System ---
+// --- Nutrition ---
+export const mealEnum = pgEnum("meal", ["breakfast", "lunch", "dinner", "snack"]);
+// How a log entry's amount was entered: number of servings, or grams.
+export const amountUnitEnum = pgEnum("amount_unit", ["serving", "g"]);
+export const foodSourceEnum = pgEnum("food_source", ["manual", "open_food_facts"]);
 
+// Saved foods. Nutrition facts are stored PER SERVING (as on a US label).
+// serving_grams is optional: without it a food can only be logged in
+// servings, not grams. Scanned/searched foods are saved here so a repeat
+// scan is answered locally without going online.
 export const foods = pgTable("foods", {
   id: serial("id").primaryKey(),
-  name: varchar("name", { length: 255 }).notNull(),
-  source: foodSourceEnum("source").notNull().default("custom"),
-  barcode: varchar("barcode", { length: 100 }),
-  baseUnit: baseUnitEnum("base_unit").notNull().default("g"),
-  servingSize: numeric("serving_size", { precision: 10, scale: 2 }).notNull().default("100" as const),
-  servingDescription: varchar("serving_description", { length: 50 }),
-  // Nutrition per 100 units of base_unit (g or ml)
-  calories: numeric("calories", { precision: 10, scale: 2 }).notNull().default("0" as const),
-  protein: numeric("protein", { precision: 10, scale: 2 }).notNull().default("0" as const),
-  fat: numeric("fat", { precision: 10, scale: 2 }).notNull().default("0" as const),
-  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull().default("0" as const),
+  name: varchar("name", { length: 200 }).notNull(),
+  brand: varchar("brand", { length: 200 }),
+  barcode: varchar("barcode", { length: 32 }).unique(),
+  source: foodSourceEnum("source").notNull().default("manual"),
+  servingLabel: varchar("serving_label", { length: 100 }).notNull().default("1 serving"),
+  servingGrams: numeric("serving_grams", { precision: 7, scale: 2 }),
+  calories: numeric("calories", { precision: 7, scale: 2 }).notNull(),
+  protein: numeric("protein", { precision: 7, scale: 2 }).notNull().default("0"),
+  carbs: numeric("carbs", { precision: 7, scale: 2 }).notNull().default("0"),
+  fat: numeric("fat", { precision: 7, scale: 2 }).notNull().default("0"),
+  fiber: numeric("fiber", { precision: 7, scale: 2 }),
+  sugar: numeric("sugar", { precision: 7, scale: 2 }),
+  isFavorite: boolean("is_favorite").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export const foodEntries = pgTable("food_entries", {
-  id: serial("id").primaryKey(),
-  foodId: integer("food_id")
-    .notNull()
-    .references(() => foods.id, { onDelete: "restrict" }),
-  quantity: numeric("quantity", { precision: 10, scale: 2 }).notNull(),
-  unit: varchar("unit", { length: 20 }).notNull(), // e.g., "piece", "gram", "serving"
-  mealType: mealTypeEnum("meal_type").notNull().default("other"),
-  notes: text("notes"),
-  // Snapshots are calculated at time of entry
-  snapshotCalories: numeric("snapshot_calories", { precision: 10, scale: 2 }).notNull(),
-  snapshotProtein: numeric("snapshot_protein", { precision: 10, scale: 2 }).notNull(),
-  snapshotFat: numeric("snapshot_fat", { precision: 10, scale: 2 }).notNull(),
-  snapshotCarbs: numeric("snapshot_carbs", { precision: 10, scale: 2 }).notNull(),
-  timestamp: timestamp("timestamp").notNull().defaultNow(),
-}, (t) => ({
-  uniqueEntry: uniqueIndex("unique_entry").on(t.foodId, t.quantity, t.unit, t.mealType),
-}));
+// One row per logged food. Name and nutrition are SNAPSHOTS taken when
+// logged, so editing or deleting a food never rewrites past days.
+export const foodEntries = pgTable(
+  "food_entries",
+  {
+    id: serial("id").primaryKey(),
+    date: date("date").notNull(),
+    meal: mealEnum("meal").notNull(),
+    foodId: integer("food_id").references(() => foods.id, { onDelete: "set null" }),
+    foodName: varchar("food_name", { length: 200 }).notNull(),
+    amount: numeric("amount", { precision: 8, scale: 2 }).notNull(),
+    unit: amountUnitEnum("unit").notNull(),
+    servings: numeric("servings", { precision: 8, scale: 3 }).notNull(),
+    calories: numeric("calories", { precision: 8, scale: 2 }).notNull(),
+    protein: numeric("protein", { precision: 8, scale: 2 }).notNull(),
+    carbs: numeric("carbs", { precision: 8, scale: 2 }).notNull(),
+    fat: numeric("fat", { precision: 8, scale: 2 }).notNull(),
+    fiber: numeric("fiber", { precision: 8, scale: 2 }),
+    sugar: numeric("sugar", { precision: 8, scale: 2 }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    dateIdx: index("food_entries_date_idx").on(t.date),
+  })
+);
 
-export const goals = pgTable("goals", {
-  id: integer("id").primaryKey().default(1),
-  calories: numeric("calories", { precision: 10, scale: 2 }).notNull(),
-  protein: numeric("protein", { precision: 10, scale: 2 }).notNull(),
-  fat: numeric("fat", { precision: 10, scale: 2 }).notNull(),
-  carbs: numeric("carbs", { precision: 10, scale: 2 }).notNull(),
+// Single row (id = 1) of daily targets. Null = no target for that value.
+export const nutritionGoals = pgTable("nutrition_goals", {
+  id: integer("id").primaryKey(),
+  calories: integer("calories"),
+  protein: integer("protein"),
+  carbs: integer("carbs"),
+  fat: integer("fat"),
+  fiber: integer("fiber"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-// --- Relations ---
-
+// --- Relations (used by Drizzle's relational query API) ---
 export const exercisesRelations = relations(exercises, ({ many }) => ({
   workoutExercises: many(workoutExercises),
 }));

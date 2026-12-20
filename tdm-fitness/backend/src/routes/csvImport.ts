@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { parse } from "csv-parse/sync";
 import { db } from "../db/client.js";
-import { weightEntries, workouts, workoutExercises, sets, exercises, foods } from "../db/schema.js";
+import { weightEntries, workouts, workoutExercises, sets, exercises } from "../db/schema.js";
 import { and, eq } from "drizzle-orm";
 
 export const csvImportRouter = Router();
@@ -125,177 +125,11 @@ csvImportRouter.post("/weight/commit", async (req, res) => {
   }
 });
 
-// --- Food CSV: name,source,barcode,baseUnit,servingSize,servingDescription,calories,protein,fat,carbs ---
-
-type FoodCsvRow = {
-  name: string;
-  source: "custom" | "open_food_facts";
-  barcode: string;
-  baseUnit: "g" | "ml";
-  servingSize: number;
-  servingDescription: string;
-  calories: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-};
-
-function validateFoodRows(records: Record<string, string>[]): RowResult<FoodCsvRow>[] {
-  return records.map((r, i) => {
-    const rowNum = i + 2;
-    const name = (r.name ?? "").trim();
-    const source = (r.source ?? "").trim();
-    const barcode = (r.barcode ?? "").trim();
-    const baseUnit = (r.baseUnit ?? "").trim();
-    const servingSize = (r.servingSize ?? "").trim();
-    const servingDescription = (r.servingDescription ?? "").trim();
-    const calories = (r.calories ?? "").trim();
-    const protein = (r.protein ?? "").trim();
-    const fat = (r.fat ?? "").trim();
-    const carbs = (r.carbs ?? "").trim();
-
-    if (!name) {
-      return { row: rowNum, data: null, valid: false, error: "Name is required" };
-    }
-    if (!["custom", "open_food_facts"].includes(source)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid source "${source}" (must be custom or open_food_facts)`,
-      };
-    }
-    if (!["g", "ml"].includes(baseUnit)) {
-      return {
-        row: rowNum,
-        data: null,
-        valid: false,
-        error: `Invalid baseUnit "${baseUnit}" (must be g or ml)`,
-      };
-    }
-    if (!servingSize || isNaN(Number(servingSize))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid servingSize "${servingSize}"` };
-    }
-    if (!calories || isNaN(Number(calories))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid calories "${calories}"` };
-    }
-    if (!protein || isNaN(Number(protein))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid protein "${protein}"` };
-    }
-    if (!fat || isNaN(Number(fat))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid fat "${fat}"` };
-    }
-    if (!carbs || isNaN(Number(carbs))) {
-      return { row: rowNum, data: null, valid: false, error: `Invalid carbs "${carbs}"` };
-    }
-
-    return {
-      row: rowNum,
-      data: {
-        name,
-        source: source as "custom" | "open_food_facts",
-        barcode,
-        baseUnit: baseUnit as "g" | "ml",
-        servingSize: Number(servingSize),
-        servingDescription,
-        calories: Number(calories),
-        protein: Number(protein),
-        fat: Number(fat),
-        carbs: Number(carbs),
-      },
-      valid: true,
-      error: null,
-    };
-  });
-}
-
-// POST /api/import/food/preview - validate only, no writes
-csvImportRouter.post("/food/preview", async (req, res) => {
-  try {
-    const { csv } = req.body;
-    if (typeof csv !== "string" || !csv.trim()) {
-      return res.status(400).json({ error: "csv (string) is required in the request body" });
-    }
-
-    const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
-    const results = validateFoodRows(records);
-
-    res.json({
-      totalRows: results.length,
-      validRows: results.filter((r) => r.valid).length,
-      invalidRows: results.filter((r) => !r.valid).length,
-      duplicateRows: results.filter((r) => r.isDuplicate).length,
-      results,
-    });
-  } catch (err) {
-    console.error("Failed to preview food CSV:", err);
-    res.status(400).json({ error: "Could not parse CSV. Check the file format." });
-  }
-});
-
-// POST /api/import/food/commit - insert valid, non-duplicate rows.
-// Body: { csv: string, skipDuplicates?: boolean (default true) }
-csvImportRouter.post("/food/commit", async (req, res) => {
-  try {
-    const { csv, skipDuplicates = true } = req.body;
-    if (typeof csv !== "string" || !csv.trim()) {
-      return res.status(400).json({ error: "csv (string) is required in the request body" });
-    }
-
-    const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
-    const results = validateFoodRows(records);
-    const invalid = results.filter((r) => !r.valid);
-
-    if (invalid.length > 0) {
-      return res.status(400).json({
-        error: "CSV contains invalid rows. Fix or remove them before importing.",
-        invalidRows: invalid,
-      });
-    }
-
-    const existingFoods = new Set(
-      (await db.select({ barcode: foods.barcode }).from(foods)).map((r) => r.barcode)
-    );
-
-    let imported = 0;
-    let skipped = 0;
-
-    for (const r of results) {
-      if (!r.data) continue;
-      if (skipDuplicates && r.data.barcode && existingFoods.has(r.data.barcode)) {
-        skipped++;
-        continue;
-      }
-      await db.insert(foods).values({
-        name: r.data.name,
-        source: r.data.source,
-        barcode: r.data.barcode || null,
-        baseUnit: r.data.baseUnit,
-        servingSize: String(r.data.servingSize),
-        servingDescription: r.data.servingDescription || null,
-        calories: String(r.data.calories),
-        protein: String(r.data.protein),
-        fat: String(r.data.fat),
-        carbs: String(r.data.carbs),
-      });
-      imported++;
-    }
-
-    res.json({ imported, skipped });
-  } catch (err) {
-    console.error("Failed to commit food CSV:", err);
-    res.status(400).json({ error: "Could not parse CSV. Check the file format." });
-  }
-});
-
 // --- Workout CSV: date,workout_type,exercise,set_number,weight,reps,notes ---
-
-
-
 
 type WorkoutCsvRow = {
   date: string;
-  workoutType: "Push" | "Pull" | "Legs";
+  workoutType: "Push" | "Pull" | "Legs" | "Upper";
   exerciseName: string;
   setNumber: number;
   weight: number;
@@ -322,12 +156,12 @@ async function validateWorkoutRows(
     if (!DATE_RE.test(date)) {
       return { row: rowNum, data: null, valid: false, error: `Invalid date "${date}"` };
     }
-    if (!["Push", "Pull", "Legs"].includes(workoutType)) {
+    if (!["Push", "Pull", "Legs", "Upper"].includes(workoutType)) {
       return {
         row: rowNum,
         data: null,
         valid: false,
-        error: `Invalid workout_type "${workoutType}" (must be Push, Pull, or Legs)`,
+        error: `Invalid workout_type "${workoutType}" (must be Push, Pull, Legs, or Upper)`,
       };
     }
     if (!exerciseName || !exerciseByName.has(exerciseName.toLowerCase())) {
@@ -355,7 +189,7 @@ async function validateWorkoutRows(
       row: rowNum,
       data: {
         date,
-        workoutType: workoutType as "Push" | "Pull" | "Legs",
+        workoutType: workoutType as "Push" | "Pull" | "Legs" | "Upper",
         exerciseName,
         setNumber,
         weight,
@@ -461,7 +295,6 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
     type Group = Map<string, Map<string, WorkoutCsvRow[]>>;
     const groups: Group = new Map();
 
-      const item_count = 0;
     let skipped = 0;
     const rowsToImport = results.filter((r) => {
       if (!r.data) return false;
@@ -473,13 +306,6 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
       return true;
     });
 
-    // New section for food items
-    // We'll need to handle food items similarly, but since they don't have 'setNumber' or 'reps',
-    // we'll just use the basic info.
-    const foodRows = results.filter(r => r.valid && r.data && r.data.exerciseName === "" && r.data.setNumber === 0 && r.data.reps === 0);
-    // Note: The logic for identifying food items in a mixed CSV isn't clear yet,
-    // but for now, let's stick to the workout logic and plan to add a specific food import if needed.
-
     for (const r of rowsToImport) {
       const d = r.data!;
       const workoutKey = `${d.date}|${d.workoutType}`;
@@ -488,7 +314,6 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
       if (!exerciseMap.has(d.exerciseName)) exerciseMap.set(d.exerciseName, []);
       exerciseMap.get(d.exerciseName)!.push(d);
     }
-
 
     let workoutsCreated = 0;
     let setsImported = 0;
@@ -499,7 +324,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
 
         const [workout] = await tx
           .insert(workouts)
-          .values({ date, workoutType: workoutType as "Push" | "Pull" | "Legs" })
+          .values({ date, workoutType: workoutType as "Push" | "Pull" | "Legs" | "Upper" })
           .returning();
         workoutsCreated++;
 

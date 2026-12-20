@@ -2,7 +2,13 @@ import { Router } from "express";
 import { db } from "../db/client.js";
 import { workouts, workoutExercises, sets, exercises } from "../db/schema.js";
 import { eq, desc, sql } from "drizzle-orm";
-import { setVolume, estimateOneRepMax } from "../lib/analytics.js";
+import {
+  setVolume,
+  estimateOneRepMax,
+  loggedSets,
+  pickLastSession,
+  lastSessionRepsNote,
+} from "../lib/analytics.js";
 
 export const workoutsRouter = Router();
 
@@ -28,7 +34,8 @@ workoutsRouter.get("/", async (req, res) => {
     const summarized = rows.map((w) => {
       const totalVolume = w.workoutExercises.reduce(
         (sum, we) =>
-          sum + we.sets.reduce((s, set) => s + setVolume(Number(set.weight), set.reps), 0),
+          sum +
+          loggedSets(we.sets).reduce((s, set) => s + setVolume(Number(set.weight), set.reps), 0),
         0
       );
       return {
@@ -37,7 +44,7 @@ workoutsRouter.get("/", async (req, res) => {
         workoutType: w.workoutType,
         notes: w.notes,
         exerciseCount: w.workoutExercises.length,
-        setCount: w.workoutExercises.reduce((n, we) => n + we.sets.length, 0),
+        setCount: w.workoutExercises.reduce((n, we) => n + loggedSets(we.sets).length, 0),
         totalVolume,
         exerciseNames: w.workoutExercises.map((we) => we.exercise.name),
       };
@@ -77,7 +84,7 @@ workoutsRouter.get("/:id", async (req, res) => {
         ...we,
         sets: we.sets.map((s) => ({
           ...s,
-          estimatedOneRepMax: estimateOneRepMax(Number(s.weight), s.reps),
+          estimatedOneRepMax: s.reps === null ? null : estimateOneRepMax(Number(s.weight), s.reps),
         })),
       })),
     };
@@ -93,12 +100,17 @@ workoutsRouter.get("/:id", async (req, res) => {
 // and sets in one call. Runs in a transaction so a partial failure can't
 // leave an orphaned workout with no exercises.
 //
-// Body: { date, workoutType, notes?, exercises?: [{ exerciseId, sets: [{weight, reps}] }] }
+// Body: { date, workoutType, notes?, useDefaults?, exercises?: [{ exerciseId, sets: [{weight, reps}] }] }
+//
+// useDefaults: add the workout type's default exercises (Library "default"
+// toggle, in default order). Each one copies last session's sets - same
+// set count and weights, reps left blank - and gets a note with last
+// session's reps. An exercise never done before is added with no sets.
 workoutsRouter.post("/", async (req, res) => {
   try {
-    const { date, workoutType, notes, exercises: exerciseInputs } = req.body;
+    const { date, workoutType, notes, useDefaults, exercises: exerciseInputs } = req.body;
 
-    if (!date || !["Push", "Pull", "Legs"].includes(workoutType)) {
+    if (!date || !["Push", "Pull", "Legs", "Upper"].includes(workoutType)) {
       return res.status(400).json({ error: "date and a valid workoutType are required" });
     }
 
@@ -107,6 +119,49 @@ workoutsRouter.post("/", async (req, res) => {
         .insert(workouts)
         .values({ date, workoutType, notes: notes ?? null })
         .returning();
+
+      if (useDefaults === true) {
+        // Upper = the Push defaults followed by the Pull defaults (enum
+        // order puts Push before Pull).
+        const exerciseTypes: ("Push" | "Pull" | "Legs")[] =
+          workoutType === "Upper" ? ["Push", "Pull"] : [workoutType];
+        const defaults = await tx.query.exercises.findMany({
+          where: (e, { and, eq, inArray }) =>
+            and(inArray(e.workoutType, exerciseTypes), eq(e.isDefault, true), eq(e.isActive, true)),
+          orderBy: (e, { asc }) => [asc(e.workoutType), asc(e.defaultOrder), asc(e.name)],
+        });
+
+        for (let i = 0; i < defaults.length; i++) {
+          const history = await tx.query.workoutExercises.findMany({
+            where: (we, { eq }) => eq(we.exerciseId, defaults[i].id),
+            with: {
+              workout: true,
+              sets: { orderBy: (s, { asc }) => [asc(s.setNumber)] },
+            },
+          });
+          const last = pickLastSession(history, workout.id);
+          const lastSets = last ? loggedSets(last.sets) : [];
+
+          const [we] = await tx
+            .insert(workoutExercises)
+            .values({
+              workoutId: workout.id,
+              exerciseId: defaults[i].id,
+              orderIndex: i,
+              notes: last ? lastSessionRepsNote(last.workout.date, lastSets.map((s) => s.reps)) : null,
+            })
+            .returning();
+
+          for (let s = 0; s < lastSets.length; s++) {
+            await tx.insert(sets).values({
+              workoutExerciseId: we.id,
+              setNumber: s + 1,
+              weight: lastSets[s].weight,
+              reps: null,
+            });
+          }
+        }
+      }
 
       if (Array.isArray(exerciseInputs)) {
         for (let i = 0; i < exerciseInputs.length; i++) {
@@ -231,6 +286,30 @@ workoutsRouter.delete("/exercises/:workoutExerciseId", async (req, res) => {
   }
 });
 
+// PATCH /api/workouts/exercises/:workoutExerciseId - edit an exercise's
+// per-workout notes
+workoutsRouter.patch("/exercises/:workoutExerciseId", async (req, res) => {
+  try {
+    const id = Number(req.params.workoutExerciseId);
+    const { notes } = req.body;
+    if (notes !== null && typeof notes !== "string") {
+      return res.status(400).json({ error: "notes must be a string or null" });
+    }
+
+    const [updated] = await db
+      .update(workoutExercises)
+      .set({ notes: notes?.trim() ? notes : null })
+      .where(eq(workoutExercises.id, id))
+      .returning();
+
+    if (!updated) return res.status(404).json({ error: "Workout exercise not found" });
+    res.json(updated);
+  } catch (err) {
+    console.error("Failed to update workout exercise:", err);
+    res.status(500).json({ error: "Failed to update workout exercise" });
+  }
+});
+
 // POST /api/workouts/exercises/:workoutExerciseId/sets - add a set,
 // auto-numbered as the next set for this exercise in this workout
 workoutsRouter.post("/exercises/:workoutExerciseId/sets", async (req, res) => {
@@ -238,6 +317,7 @@ workoutsRouter.post("/exercises/:workoutExerciseId/sets", async (req, res) => {
     const workoutExerciseId = Number(req.params.workoutExerciseId);
     const { weight, reps } = req.body;
 
+    // reps may be null (set not done yet), but must be sent explicitly.
     if (weight === undefined || reps === undefined) {
       return res.status(400).json({ error: "weight and reps are required" });
     }

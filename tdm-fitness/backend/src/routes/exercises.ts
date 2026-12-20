@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
 import { exercises } from "../db/schema.js";
-import { asc, eq } from "drizzle-orm";
-import { suggestNextTarget, estimateOneRepMax } from "../lib/analytics.js";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { suggestNextTarget, estimateOneRepMax, loggedSets, pickLastSession } from "../lib/analytics.js";
 
 export const exercisesRouter = Router();
 
@@ -49,12 +49,27 @@ exercisesRouter.post("/", async (req, res) => {
 exercisesRouter.patch("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const { name, workoutType, isActive } = req.body;
+    const { name, workoutType, isActive, isDefault, defaultOrder } = req.body;
 
     const updates: Partial<typeof exercises.$inferInsert> = {};
     if (name !== undefined) updates.name = name;
     if (workoutType !== undefined) updates.workoutType = workoutType;
     if (isActive !== undefined) updates.isActive = isActive;
+    if (isDefault !== undefined) updates.isDefault = Boolean(isDefault);
+    if (defaultOrder !== undefined) updates.defaultOrder = Number(defaultOrder);
+
+    // Newly made default with no explicit position: put it at the end of
+    // that workout type's default list.
+    if (isDefault === true && defaultOrder === undefined) {
+      const current = await db.query.exercises.findFirst({ where: eq(exercises.id, id) });
+      if (current && !current.isDefault) {
+        const [{ max }] = await db
+          .select({ max: sql<number>`coalesce(max(${exercises.defaultOrder}), 0)::int` })
+          .from(exercises)
+          .where(and(eq(exercises.workoutType, current.workoutType), eq(exercises.isDefault, true)));
+        updates.defaultOrder = max + 1;
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: "No fields to update" });
@@ -114,27 +129,26 @@ exercisesRouter.get("/:id/last-performance", async (req, res) => {
       ? Number(req.query.excludeWorkoutId)
       : null;
 
-    const lastWorkoutExercise = await db.query.workoutExercises.findFirst({
+    const historyForPr = await db.query.workoutExercises.findMany({
       where: (we, { eq }) => eq(we.exerciseId, id),
-      orderBy: (we, { desc }) => [desc(we.id)],
       with: {
         workout: true,
         sets: { orderBy: (s, { asc }) => [asc(s.setNumber)] },
       },
     });
 
+    // Most recent *other* session with performed sets - never the workout
+    // being edited, whose pre-filled sets would otherwise show as "last time".
+    const lastWorkoutExercise = pickLastSession(historyForPr, excludeWorkoutId);
+
     // All-time best, computed from every set ever logged for this
     // exercise except the workout currently being edited.
-    const historyForPr = await db.query.workoutExercises.findMany({
-      where: (we, { eq }) => eq(we.exerciseId, id),
-      with: { sets: true, workout: true },
-    });
 
     let bestWeight = 0;
     let bestOneRepMax = 0;
     for (const we of historyForPr) {
       if (excludeWorkoutId !== null && we.workoutId === excludeWorkoutId) continue;
-      for (const s of we.sets) {
+      for (const s of loggedSets(we.sets)) {
         const weight = Number(s.weight);
         if (weight > bestWeight) bestWeight = weight;
         const oneRepMax = estimateOneRepMax(weight, s.reps);
@@ -148,7 +162,8 @@ exercisesRouter.get("/:id/last-performance", async (req, res) => {
       return res.json({ lastWorkout: null, suggestion: null, allTimeBest });
     }
 
-    const setInputs = lastWorkoutExercise.sets.map((s) => ({
+    const lastSets = loggedSets(lastWorkoutExercise.sets);
+    const setInputs = lastSets.map((s) => ({
       weight: Number(s.weight),
       reps: s.reps,
     }));
@@ -156,7 +171,7 @@ exercisesRouter.get("/:id/last-performance", async (req, res) => {
     res.json({
       lastWorkout: {
         date: lastWorkoutExercise.workout.date,
-        sets: lastWorkoutExercise.sets,
+        sets: lastSets,
       },
       suggestion: suggestNextTarget(setInputs),
       allTimeBest,

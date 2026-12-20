@@ -1,19 +1,29 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ComposedChart, Bar } from "recharts";
 import { api } from "../lib/api";
-import type { DashboardStats } from "../lib/types";
-import { formatShortDate } from "../lib/format";
+import type { DashboardStats, NutritionDay, NutritionTrendPoint } from "../lib/types";
+import { formatShortDate, todayIso } from "../lib/format";
+import GoalBars from "../components/nutrition/GoalBars";
 import Card from "../components/Card";
-import { TrendingDown, TrendingUp, Minus, Trophy, Flame } from "lucide-react";
+import { TrendingDown, TrendingUp, Minus, Trophy } from "lucide-react";
 
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [today, setToday] = useState<NutritionDay | null>(null);
+  const [trend, setTrend] = useState<NutritionTrendPoint[]>([]);
+
   useEffect(() => {
     api.dashboard().then(setStats).catch((e) => setError(e.message));
+    // Nutrition is a bonus here - if it fails, the rest of the dashboard still shows.
+    api.nutritionDay(todayIso()).then(setToday).catch(() => {});
+    api.nutritionTrend(todayIso(), 30).then(setTrend).catch(() => {});
   }, []);
+
+  // A chart of one or two days is mostly empty - wait until there is a trend to show.
+  const trendHasData = trend.filter((p) => p.calories !== null).length >= 3;
 
   if (error) {
     return <p className="p-6 text-red-400">{error}</p>;
@@ -109,6 +119,54 @@ export default function Dashboard() {
         )}
       </Card>
 
+      {/* Today's nutrition */}
+      {today && (
+        <Link to="/food" className="block">
+          <Card>
+            <p className="mb-1 text-xs uppercase tracking-wide text-chalk-500">Today's food</p>
+            <GoalBars totals={today.totals} goals={today.goals} compact />
+          </Card>
+        </Link>
+      )}
+
+      {/* Calories vs weight: 7-day averages so daily noise doesn't hide the trend */}
+      {trendHasData && (
+        <Card>
+          <p className="text-xs uppercase tracking-wide text-chalk-500">Calories vs weight · 30 days</p>
+          <div className="mb-1 mt-1 flex gap-4 text-[11px] text-chalk-500">
+            <span><span className="text-iron-400">■</span> Daily calories</span>
+            <span><span className="text-iron-400">—</span> 7-day avg</span>
+            <span><span className="text-pr">—</span> Weight trend</span>
+          </div>
+          <div className="h-40">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={trend}>
+                <XAxis
+                  dataKey="date"
+                  tickFormatter={formatShortDate}
+                  tick={{ fill: "#8f8d89", fontSize: 11 }}
+                  axisLine={{ stroke: "#2a2e33" }}
+                  tickLine={false}
+                  minTickGap={30}
+                />
+                <YAxis yAxisId="cal" hide domain={[0, "dataMax + 200"]} />
+                <YAxis yAxisId="wt" orientation="right" hide domain={["dataMin - 2", "dataMax + 2"]} />
+                <Tooltip
+                  contentStyle={{ background: "#1f2226", border: "1px solid #2a2e33", borderRadius: 8 }}
+                  labelFormatter={(v) => formatShortDate(v as string)}
+                  formatter={(v: number, name: string) =>
+                    name === "weightAvg" ? [`${v} lb`, "Weight (7-day)"] : name === "caloriesAvg" ? [`${v} kcal`, "Calories (7-day)"] : [`${v} kcal`, "Calories"]
+                  }
+                />
+                <Bar yAxisId="cal" dataKey="calories" fill="#456180" radius={[2, 2, 0, 0]} />
+                <Line yAxisId="cal" type="monotone" dataKey="caloriesAvg" stroke="#7f9cb8" strokeWidth={2} dot={false} connectNulls />
+                <Line yAxisId="wt" type="monotone" dataKey="weightAvg" stroke="#e0a530" strokeWidth={2} dot={false} connectNulls />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+
       {/* Workout stats */}
       <div className="grid grid-cols-3 gap-3">
         <Card className="text-center">
@@ -125,73 +183,10 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      {/* Nutrition summary */}
       <Card>
-        <p className="mb-4 text-xs uppercase tracking-wide text-chalk-500 flex items-center gap-2">
-          <Flame size={14} />
-          Today's Nutrition
-        </p>
-        {workouts.nutrition.progress.calories.consumed === 0 &&
-         workouts.nutrition.progress.protein.consumed === 0 &&
-         workouts.nutrition.progress.carbs.consumed === 0 &&
-         workouts.nutrition.progress.fat.consumed === 0 ? (
-          <p className="text-sm text-chalk-500">
-            No food entries yet.{" "}
-            <Link to="/food" className="text-iron-400 underline">
-              Log your first one
-            </Link>
-            .
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p className="text-xs text-chalk-500 mb-1">Calories</p>
-              <p className="text-2xl font-bold tabular text-chalk-100">
-                {workouts.nutrition.progress.calories.consumed.toLocaleString()} / {workouts.nutrition.progress.calories.goal.toLocaleString()}
-              </p>
-              <p className="text-sm tabular text-iron-400">
-                {workouts.nutrition.progress.calories.remaining >= 0 ? '+' : ''}
-                {workouts.nutrition.progress.calories.remaining.toLocaleString()} remaining
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-chalk-500 mb-1">Protein</p>
-              <p className="text-2xl font-bold tabular text-chalk-100">
-                {workouts.nutrition.progress.protein.consumed.toLocaleString()} / {workouts.nutrition.progress.protein.goal.toLocaleString()}g
-              </p>
-              <p className="text-sm tabular text-iron-400">
-                {workouts.nutrition.progress.protein.remaining >= 0 ? '+' : ''}
-                {workouts.nutrition.progress.protein.remaining.toLocaleString()}g remaining
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-chalk-500 mb-1">Carbohydrates</p>
-              <p className="text-2xl font-bold tabular text-chalk-100">
-                {workouts.nutrition.progress.carbs.consumed.toLocaleString()} / {workouts.nutrition.progress.carbs.goal.toLocaleString()}g
-              </p>
-              <p className="text-sm tabular text-iron-400">
-                {workouts.nutrition.progress.carbs.remaining >= 0 ? '+' : ''}
-                {workouts.nutrition.progress.carbs.remaining.toLocaleString()}g remaining
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-chalk-500 mb-1">Fat</p>
-              <p className="text-2xl font-bold tabular text-chalk-100">
-                {workouts.nutrition.progress.fat.consumed.toLocaleString()} / {workouts.nutrition.progress.fat.goal.toLocaleString()}g
-              </p>
-              <p className="text-sm tabular text-iron-400">
-                {workouts.nutrition.progress.fat.remaining >= 0 ? '+' : ''}
-                {workouts.nutrition.progress.fat.remaining.toLocaleString()}g remaining
-              </p>
-            </div>
-          </div>
-        )}
-      </Card>
-
-      <Card>
-        <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">Push / Pull / Legs frequency</p>
+        <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">Workout frequency</p>
         <div className="flex gap-4">
-          {(["Push", "Pull", "Legs"] as const).map((type) => (
+          {(["Push", "Pull", "Legs", "Upper"] as const).map((type) => (
             <div key={type} className="flex-1">
               <p className="text-lg font-semibold tabular text-chalk-100">
                 {workouts.frequencyByType[type]}

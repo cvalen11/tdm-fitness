@@ -2,9 +2,14 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { Plus, ArrowLeft, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
-import type { Workout, Exercise } from "../lib/types";
+import type { Workout, Exercise, ExerciseType, WorkoutType } from "../lib/types";
 import ExerciseTracker from "../components/ExerciseTracker";
 import ConfirmDialog from "../components/ConfirmDialog";
+
+// Exercise types that belong to a workout type (Upper = Push + Pull).
+function typesFor(workoutType: WorkoutType): ExerciseType[] {
+  return workoutType === "Upper" ? ["Push", "Pull"] : [workoutType];
+}
 
 export default function WorkoutView() {
   const { id } = useParams();
@@ -12,8 +17,10 @@ export default function WorkoutView() {
   const navigate = useNavigate();
 
   const [workout, setWorkout] = useState<Workout | null>(null);
-  const [availableExercises, setAvailableExercises] = useState<Exercise[]>([]);
+  const [allExercises, setAllExercises] = useState<Exercise[]>([]);
   const [showPicker, setShowPicker] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newType, setNewType] = useState<ExerciseType>("Push");
   const [notes, setNotes] = useState("");
   const [date, setDate] = useState("");
   const [confirmDeleteWorkout, setConfirmDeleteWorkout] = useState(false);
@@ -36,9 +43,8 @@ export default function WorkoutView() {
 
   useEffect(() => {
     if (workout) {
-      api.listExercises().then((all) =>
-        setAvailableExercises(all.filter((e) => e.workoutType === workout.workoutType))
-      );
+      setNewType(typesFor(workout.workoutType)[0]);
+      api.listExercises().then(setAllExercises);
     }
   }, [workout?.workoutType]);
 
@@ -46,6 +52,20 @@ export default function WorkoutView() {
     await api.addExerciseToWorkout(workoutId, exerciseId);
     setShowPicker(false);
     reload();
+  }
+
+  // Create a new library exercise and add it to this workout in one step.
+  async function createAndAddExercise() {
+    const name = newName.trim();
+    if (!name) return;
+    try {
+      const created = await api.createExercise({ name, workoutType: newType });
+      setAllExercises((prev) => [...prev, created]);
+      setNewName("");
+      await addExercise(created.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create exercise");
+    }
   }
 
   async function removeExercise(workoutExerciseId: number) {
@@ -74,8 +94,11 @@ export default function WorkoutView() {
   if (error) return <p className="p-6 text-red-400">{error}</p>;
   if (!workout) return <p className="p-6 text-chalk-500">Loading...</p>;
 
-  const usedExerciseIds = new Set(workout.workoutExercises?.map((we: any) => we.exerciseId) ?? []);
-  const pickerOptions = availableExercises.filter((e) => !usedExerciseIds.has(e.id));
+  const usedExerciseIds = new Set(workout.workoutExercises.map((we) => we.exerciseId));
+  const workoutTypes = typesFor(workout.workoutType);
+  const unused = allExercises.filter((e) => !usedExerciseIds.has(e.id));
+  const pickerOptions = unused.filter((e) => workoutTypes.includes(e.workoutType as ExerciseType));
+  const otherOptions = unused.filter((e) => !workoutTypes.includes(e.workoutType as ExerciseType));
 
   return (
     <div className="p-4 pb-32">
@@ -108,7 +131,7 @@ export default function WorkoutView() {
       </p>
 
       <div className="mt-4 space-y-3">
-        {workout.workoutExercises?.map((we: any) => (
+        {workout.workoutExercises.map((we) => (
           <ExerciseTracker
             key={we.id}
             workoutExercise={we}
@@ -118,21 +141,24 @@ export default function WorkoutView() {
         ))}
       </div>
 
-      {pickerOptions.length > 0 && (
-        <div className="mt-3">
-          {!showPicker ? (
-            <button
-              onClick={() => setShowPicker(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-graphite-700 py-4 font-medium text-chalk-300 active:bg-graphite-800"
-            >
-              <Plus size={20} />
-              Add Exercise
-            </button>
-          ) : (
-            <div className="rounded-xl border border-graphite-700 bg-graphite-900 p-3">
-              <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">
-                Choose an exercise
-              </p>
+      {/* Always available: even when every exercise of this type is
+          already in the workout, you can add one from another type or
+          create a new one. */}
+      <div className="mt-3">
+        {!showPicker ? (
+          <button
+            onClick={() => setShowPicker(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-graphite-700 py-4 font-medium text-chalk-300 active:bg-graphite-800"
+          >
+            <Plus size={20} />
+            Add Exercise
+          </button>
+        ) : (
+          <div className="rounded-xl border border-graphite-700 bg-graphite-900 p-3">
+            <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">
+              {workout.workoutType} exercises
+            </p>
+            {pickerOptions.length > 0 ? (
               <div className="space-y-1">
                 {pickerOptions.map((ex) => (
                   <button
@@ -144,16 +170,78 @@ export default function WorkoutView() {
                   </button>
                 ))}
               </div>
+            ) : (
+              <p className="px-3 pb-2 text-sm text-chalk-500">
+                All of them are already in this workout.
+              </p>
+            )}
+
+            {otherOptions.length > 0 && (
+              <>
+                <p className="mb-2 mt-3 text-xs uppercase tracking-wide text-chalk-500">
+                  Other exercises
+                </p>
+                <div className="space-y-1">
+                  {otherOptions.map((ex) => (
+                    <button
+                      key={ex.id}
+                      onClick={() => addExercise(ex.id)}
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-left text-chalk-100 active:bg-graphite-800"
+                    >
+                      {ex.name}
+                      <span className="text-xs text-chalk-500">{ex.workoutType}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <p className="mb-2 mt-3 text-xs uppercase tracking-wide text-chalk-500">
+              New exercise
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && createAndAddExercise()}
+                placeholder="Exercise name"
+                className="min-w-0 flex-1 rounded-lg border border-graphite-700 bg-graphite-800 px-3 py-2.5 text-chalk-100 placeholder:text-chalk-500"
+              />
               <button
-                onClick={() => setShowPicker(false)}
-                className="mt-1 w-full py-2 text-sm text-chalk-500"
+                onClick={createAndAddExercise}
+                disabled={!newName.trim()}
+                className="rounded-lg bg-iron-500 px-4 font-medium text-graphite-950 disabled:opacity-50"
               >
-                Cancel
+                Add
               </button>
             </div>
-          )}
-        </div>
-      )}
+            {workoutTypes.length > 1 && (
+              <div className="mt-2 flex gap-2">
+                {workoutTypes.map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setNewType(t)}
+                    className={`flex-1 rounded-lg py-1.5 text-sm font-medium ${
+                      newType === t
+                        ? "bg-iron-500 text-graphite-950"
+                        : "border border-graphite-700 text-chalk-300"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={() => setShowPicker(false)}
+              className="mt-2 w-full py-2 text-sm text-chalk-500"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
 
       <div className="mt-4">
         <label className="mb-1 block text-xs uppercase tracking-wide text-chalk-500">Notes</label>

@@ -9,6 +9,8 @@ import ExerciseDetail from "./pages/ExerciseDetail";
 import PRs from "./pages/PRs";
 import Weight from "./pages/Weight";
 import Import from "./pages/Import";
+import Food from "./pages/Food";
+import NutritionGoals from "./pages/NutritionGoals";
 
 export default function App() {
   return (
@@ -24,6 +26,8 @@ export default function App() {
           <Route path="/prs" element={<PRs />} />
           <Route path="/weight" element={<Weight />} />
           <Route path="/import" element={<Import />} />
+          <Route path="/food" element={<Food />} />
+          <Route path="/food/goals" element={<NutritionGoals />} />
         </Routes>
         <BottomNav />
       </div>

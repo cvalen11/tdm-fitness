@@ -38,3 +38,43 @@ export function suggestNextTarget(lastSets: SetInput[]): {
     }, or add weight if that felt easy.`,
   };
 }
+
+/**
+ * Sets that were actually performed. A set with null reps is a placeholder
+ * pre-filled from last session that hasn't been done yet, so it's left out
+ * of volume, PRs, 1RMs and "last session" lookups.
+ */
+export function loggedSets<T extends { reps: number | null }>(
+  sets: T[]
+): (T & { reps: number })[] {
+  return sets.filter((s): s is T & { reps: number } => s.reps !== null);
+}
+
+/**
+ * The most recent session (by workout date, then workout id) in which an
+ * exercise actually had logged sets, skipping excludeWorkoutId - so the
+ * workout currently being edited never counts as its own "last session".
+ */
+export function pickLastSession<
+  T extends { workoutId: number; workout: { id: number; date: string }; sets: { reps: number | null }[] }
+>(history: T[], excludeWorkoutId: number | null = null): T | null {
+  const candidates = history.filter(
+    (we) => we.workoutId !== excludeWorkoutId && loggedSets(we.sets).length > 0
+  );
+  candidates.sort(
+    (a, b) => b.workout.date.localeCompare(a.workout.date) || b.workout.id - a.workout.id
+  );
+  return candidates[0] ?? null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Note pre-filled on an exercise when a workout starts, e.g.
+ * "Last session (Dec 18): 8, 8, 7 reps". isoDate is a plain YYYY-MM-DD
+ * string, formatted by hand to avoid any timezone shift.
+ */
+export function lastSessionRepsNote(isoDate: string, reps: number[]): string {
+  const [, m, d] = isoDate.split("-").map(Number);
+  return `Last session (${MONTHS[m - 1]} ${d}): ${reps.join(", ")} reps`;
+}

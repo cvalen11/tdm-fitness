@@ -19,12 +19,11 @@ app.use(express.json({ limit: "5mb" }));
 
 // --- API routes ---
 // Phase 3 will add a real DB-backed route here. For now this just proves
-// the container is available and reachable.
+// the container is alive and reachable.
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
-app.use(express.static(path.join(__dirname, "..", "public")));
 app.use("/api/exercises", exercisesRouter);
 app.use("/api/workouts", workoutsRouter);
 app.use("/api/weight", weightRouter);
@@ -33,10 +32,13 @@ app.use("/api/import", csvImportRouter);
 app.use("/api/nutrition", nutritionRouter);
 
 // --- Serve the built React frontend ---
-// Any route that isn't /api/* falls through to index.html
+// In production the Docker build copies the Vite build output into
+// backend/public. Any route that isn't /api/* falls through to index.html
 // so React Router (client-side routing) works on refresh.
+const staticDir = path.join(__dirname, "..", "public");
+app.use(express.static(staticDir));
 app.get(/^(?!\/api).*/, (_req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "index.html"));
+  res.sendFile(path.join(staticDir, "index.html"));
 });
 
 app.listen(PORT, () => {

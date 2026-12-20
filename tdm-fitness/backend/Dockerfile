@@ -31,7 +31,10 @@ RUN npm ci --omit=dev
 COPY --from=backend-build /app/backend/dist ./dist
 COPY --from=frontend-build /app/frontend/dist ./public
 COPY backend/docker-entrypoint.sh ./
-RUN chmod +x docker-entrypoint.sh
+# Strip Windows CRLF line endings (git autocrlf on Windows checkouts adds
+# them), otherwise the kernel can't find "/bin/sh\r" and the container
+# fails with "exec ./docker-entrypoint.sh: no such file or directory".
+RUN sed -i 's/\r$//' docker-entrypoint.sh && chmod +x docker-entrypoint.sh
 
 # Run as the non-root "node" user baked into the base image, rather than
 # root. Nothing in this container needs root - it only reads its own

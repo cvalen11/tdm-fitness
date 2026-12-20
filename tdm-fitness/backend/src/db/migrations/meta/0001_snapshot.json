@@ -1,5 +1,5 @@
 {
-  "id": "0464d5a5-7667-4718-b95b-220bd4c45cd4",
+  "id": "d965a936-2dac-4dfa-af52-e1ee6507c312",
   "prevId": "be1de4b4-33ba-4f3e-b5c4-3a8a2023de01",
   "version": "7",
   "dialect": "postgresql",
@@ -34,187 +34,16 @@
           "notNull": true,
           "default": true
         },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {}
-    },
-    "public.food_entries": {
-      "name": "food_entries",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
+          "default": false
         },
-        "food_id": {
-          "name": "food_id",
+        "default_order": {
+          "name": "default_order",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "quantity": {
-          "name": "quantity",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "unit": {
-          "name": "unit",
-          "type": "varchar(20)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "meal_type": {
-          "name": "meal_type",
-          "type": "meal_type",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'other'"
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "snapshot_calories": {
-          "name": "snapshot_calories",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "snapshot_protein": {
-          "name": "snapshot_protein",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "snapshot_fat": {
-          "name": "snapshot_fat",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "snapshot_carbs": {
-          "name": "snapshot_carbs",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "timestamp": {
-          "name": "timestamp",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "food_entries_food_id_foods_id_fk": {
-          "name": "food_entries_food_id_foods_id_fk",
-          "tableFrom": "food_entries",
-          "tableTo": "foods",
-          "columnsFrom": [
-            "food_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {}
-    },
-    "public.foods": {
-      "name": "foods",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "food_source",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'custom'"
-        },
-        "barcode": {
-          "name": "barcode",
-          "type": "varchar(100)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "base_unit": {
-          "name": "base_unit",
-          "type": "base_unit",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'g'"
-        },
-        "serving_size": {
-          "name": "serving_size",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 100
-        },
-        "serving_description": {
-          "name": "serving_description",
-          "type": "varchar(50)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "calories": {
-          "name": "calories",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "protein": {
-          "name": "protein",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "fat": {
-          "name": "fat",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "carbs": {
-          "name": "carbs",
-          "type": "numeric(10, 2)",
           "primaryKey": false,
           "notNull": true,
           "default": 0
@@ -225,47 +54,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {}
-    },
-    "public.goals": {
-      "name": "goals",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "calories": {
-          "name": "calories",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "protein": {
-          "name": "protein",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fat": {
-          "name": "fat",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "carbs": {
-          "name": "carbs",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": true
         }
       },
       "indexes": {},
@@ -305,7 +93,7 @@
           "name": "reps",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -403,6 +191,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -481,33 +275,6 @@
     }
   },
   "enums": {
-    "public.base_unit": {
-      "name": "base_unit",
-      "schema": "public",
-      "values": [
-        "g",
-        "ml"
-      ]
-    },
-    "public.food_source": {
-      "name": "food_source",
-      "schema": "public",
-      "values": [
-        "custom",
-        "open_food_facts"
-      ]
-    },
-    "public.meal_type": {
-      "name": "meal_type",
-      "schema": "public",
-      "values": [
-        "breakfast",
-        "lunch",
-        "dinner",
-        "snack",
-        "other"
-      ]
-    },
     "public.workout_type": {
       "name": "workout_type",
       "schema": "public",

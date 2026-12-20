@@ -10,16 +10,25 @@ import type {
   WorkoutType,
   CsvPreviewResponse,
   Food,
-  BarcodeResult,
-  NutritionGoals,
+  RecentFood,
+  FoodInput,
+  FoodDraft,
   FoodEntry,
+  Meal,
+  AmountUnit,
+  NutritionDay,
+  NutritionGoals,
+  BarcodeResult,
+  NutritionTrendPoint,
 } from "./types";
 
 class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  body: Record<string, unknown>;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -31,7 +40,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`);
+    throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`, body);
   }
 
   if (res.status === 204) return undefined as T;
@@ -44,7 +53,16 @@ export const api = {
     request<Exercise[]>(`/exercises${includeInactive ? "?includeInactive=true" : ""}`),
   createExercise: (data: { name: string; workoutType: WorkoutType }) =>
     request<Exercise>("/exercises", { method: "POST", body: JSON.stringify(data) }),
-  updateExercise: (id: number, data: Partial<{ name: string; workoutType: WorkoutType; isActive: boolean }>) =>
+  updateExercise: (
+    id: number,
+    data: Partial<{
+      name: string;
+      workoutType: WorkoutType;
+      isActive: boolean;
+      isDefault: boolean;
+      defaultOrder: number;
+    }>
+  ) =>
     request<Exercise>(`/exercises/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteExercise: (id: number) => request<void>(`/exercises/${id}`, { method: "DELETE" }),
   lastPerformance: (exerciseId: number, excludeWorkoutId?: number) =>
@@ -57,7 +75,13 @@ export const api = {
   // --- Workouts ---
   listWorkouts: () => request<WorkoutSummary[]>("/workouts"),
   getWorkout: (id: number) => request<Workout>(`/workouts/${id}`),
-  createWorkout: (data: { date: string; workoutType: WorkoutType; notes?: string }) =>
+  createWorkout: (data: {
+    date: string;
+    workoutType: WorkoutType;
+    notes?: string;
+    /** pre-add the type's default exercises, filled from last session */
+    useDefaults?: boolean;
+  }) =>
     request<Workout>("/workouts", { method: "POST", body: JSON.stringify(data) }),
   updateWorkout: (id: number, data: Partial<{ date: string; workoutType: WorkoutType; notes: string }>) =>
     request<Workout>(`/workouts/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
@@ -70,17 +94,21 @@ export const api = {
     }),
   removeExerciseFromWorkout: (workoutExerciseId: number) =>
     request<void>(`/workouts/exercises/${workoutExerciseId}`, { method: "DELETE" }),
+  updateWorkoutExerciseNotes: (workoutExerciseId: number, notes: string | null) =>
+    request(`/workouts/exercises/${workoutExerciseId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    }),
 
-  addSet: (workoutExerciseId: number, weight: number, reps: number) =>
+  addSet: (workoutExerciseId: number, weight: number, reps: number | null) =>
     request(`/workouts/exercises/${workoutExerciseId}/sets`, {
       method: "POST",
       body: JSON.stringify({ weight, reps }),
     }),
-  updateSet: (setId: number, data: Partial<{ weight: number; reps: number }>) =>
+  updateSet: (setId: number, data: Partial<{ weight: number; reps: number | null }>) =>
     request(`/workouts/sets/${setId}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteSet: (setId: number) => request<void>(`/workouts/sets/${setId}`, { method: "DELETE" }),
 
-// ... previous imports ...
   // --- Weight ---
   listWeight: () => request<WeightEntry[]>("/weight"),
   createWeightEntry: (data: { date: string; weight: number; notes?: string }) =>
@@ -89,24 +117,8 @@ export const api = {
     request<WeightEntry>(`/weight/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteWeightEntry: (id: number) => request<void>(`/weight/${id}`, { method: "DELETE" }),
 
-  // --- Nutrition ---
-  listFoods: () => request<Food[]>("/foods"),
-  getFood: (id: number) => request<Food>(`/foods/${id}`),
-  createFood: (data: Food) =>
-    request<Food>("/foods", { method: "POST", body: JSON.stringify(data) }),
-  getBarcode: (barcode: string) =>
-    request<BarcodeResult>(`/barcode/${barcode}`),
-  getGoals: () => request<NutritionGoals>("/goals"),
-  listEntries: () => request<FoodEntry[]>("/entries"),
-  createEntry: (data: Omit<FoodEntry, 'id' | 'timestamp'>) =>
-    request<FoodEntry>("/entries", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
-
   // --- Stats ---
   dashboard: () => request<DashboardStats>("/stats/dashboard"),
-// ... rest of file
   exerciseStats: (exerciseId: number) => request<ExerciseStats>(`/stats/exercise/${exerciseId}`),
   prs: () => request<PrRecord[]>("/stats/prs"),
 
@@ -138,27 +150,43 @@ export const api = {
       "/import/workouts/commit",
       { method: "POST", body: JSON.stringify({ csv, skipDuplicates }) }
     ),
-  previewFoodCsv: (csv: string) =>
-    request<CsvPreviewResponse<{
-      name: string;
-      source: "custom" | "open_food_facts";
-      barcode: string;
-      baseUnit: "g" | "ml";
-      servingSize: number;
-      servingDescription: string | null;
-      calories: number;
-      protein: number;
-      fat: number;
-      carbs: number;
-    }>>(
-      "/import/food/preview",
-      { method: "POST", body: JSON.stringify({ csv }) }
-    ),
-  commitFoodCsv: (csv: string, skipDuplicates = true) =>
-    request<{ imported: number; skipped: number }>(
-      "/import/food/commit",
-      { method: "POST", body: JSON.stringify({ csv, skipDuplicates }) }
-    ),
+
+  // --- Nutrition ---
+  listFoods: (opts: { q?: string; favorites?: boolean } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.q) params.set("q", opts.q);
+    if (opts.favorites) params.set("favorites", "true");
+    return request<Food[]>(`/nutrition/foods?${params}`);
+  },
+  recentFoods: () => request<RecentFood[]>("/nutrition/foods/recent"),
+  getFood: (id: number) => request<Food>(`/nutrition/foods/${id}`),
+  createFood: (data: FoodInput) =>
+    request<Food>("/nutrition/foods", { method: "POST", body: JSON.stringify(data) }),
+  updateFood: (id: number, data: Partial<FoodInput>) =>
+    request<Food>(`/nutrition/foods/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteFood: (id: number) => request<void>(`/nutrition/foods/${id}`, { method: "DELETE" }),
+  lookupBarcode: (code: string) =>
+    request<BarcodeResult>(`/nutrition/barcode/${encodeURIComponent(code)}`),
+  searchOnline: (q: string) =>
+    request<FoodDraft[]>(`/nutrition/search?q=${encodeURIComponent(q)}`),
+  nutritionDay: (date: string) => request<NutritionDay>(`/nutrition/day/${date}`),
+  logFood: (data: { date: string; meal: Meal; foodId: number; amount: number; unit: AmountUnit }) =>
+    request<FoodEntry>("/nutrition/entries", { method: "POST", body: JSON.stringify(data) }),
+  updateEntry: (
+    id: number,
+    data: Partial<{ date: string; meal: Meal; amount: number; unit: AmountUnit }>
+  ) => request<FoodEntry>(`/nutrition/entries/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteEntry: (id: number) => request<void>(`/nutrition/entries/${id}`, { method: "DELETE" }),
+  copyMeal: (data: { fromDate: string; toDate: string; meal: Meal }) =>
+    request<{ copied: number }>("/nutrition/entries/copy", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  nutritionGoals: () => request<NutritionGoals>("/nutrition/goals"),
+  saveNutritionGoals: (data: NutritionGoals) =>
+    request<NutritionGoals>("/nutrition/goals", { method: "PUT", body: JSON.stringify(data) }),
+  nutritionTrend: (end: string, days = 30) =>
+    request<NutritionTrendPoint[]>(`/nutrition/trend?end=${end}&days=${days}`),
 };
 
 export { ApiError };

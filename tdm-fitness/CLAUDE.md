@@ -2,52 +2,55 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Core Architecture
-- **Frontend**: A React application built with TypeScript, Vite, and Tailwind CSS. Located in the `frontend/` directory.
-- **Backend**: A Node.js/TypeScript API built with Express. Located in the `backend/` directory.
-- **Database**: PostgreSQL managed via Drizzle ORM.
-- **Infrastructure**: Docker Compose is used to orchestrate the database and the backend application.
-- **Communication**: The backend serves the frontend's built assets from `backend/public` (typically populated from `frontend/dist` during build/deploy).
+## Overview
 
-## Development Commands
+TDM Fitness is a single-user, self-hosted workout and body-weight tracker. The stack is an Express + Drizzle (Postgres) backend in `backend/` and a React + Vite + Tailwind SPA in `frontend/`. It is deployed as one Docker container plus Postgres, on a low-resource home server (4GB RAM, Celeron), so the resource limits in `docker-compose.yml` are deliberate. The UI is mobile-first (bottom nav, used from a phone on home wifi).
 
-### Backend (in `backend/` directory)
-- `npm run dev`: Run the backend with just the standard dev script.
-- `npm run build`: Compile TypeScript into the `dist` directory.
-- `npm run start`: Start the compiled backend.
-- `npm run db:generate`: Generate Drizzle migrations based on `schema.ts`.
-- `npm run db:migrate`: Run pending database migrations.
-- `npm run db:seed`: Seed the database with initial data.
+## Commands
 
-### Frontend (in `frontend/` directory)
-- `npm run dev`: Start the Vite development server.
-- `npm run build`: Build the production-ready assets.
-- `npm run preview`: Preview the production build locally.
+Backend (run in `backend/`; needs `backend/.env` with `DATABASE_URL` and `PORT`, see `backend/.env.example`):
+- `npm run dev`: run with `tsx watch` on :4000
+- `npm run build`: `tsc` to `dist/`
+- `npm run db:generate`: generate a SQL migration from `src/db/schema.ts` (drizzle-kit)
+- `npm run db:migrate`: apply migrations
+- `npm run db:seed`: seed the exercise library (idempotent, skips rows that already exist)
 
-### Full Stack
-- `docker-compose up`: Start the entire stack (PostgreSQL and backend) using Docker.
+Frontend (run in `frontend/`):
+- `npm run dev`: Vite on :5173, which proxies `/api` to `localhost:4000`
+- `npm run build`: `tsc -b && vite build`. This is the only type check for the frontend.
 
-## Project Structure
+Full stack (run in the repo root `tdm-fitness/`; needs `.env` from `.env.example`):
+- `docker compose up --build`
+- Never run `docker compose down -v`: the `pgdata` volume holds all real data.
 
-### Backend (`backend/`)
-- `src/db/`: Contains database configuration, schema definitions (`schema.ts`), migration scripts, and seeding logic.
-- `src/routes/`: Contains the primary API routes and controllers for features like `exercises`, `workouts`, `weight`, `stats`, and `csvImport`.
-- `src/index.ts`: Entry point for the Express server.
+There is no test runner, linter or ESLint config at the moment. Use `npm run build` in each package to type-check.
 
-### Frontend (`frontend/`)
-- `src/components/`: Reusable UI components.
-- `src/pages/`: Main view components/pages.
-- `src/lib/`: Shared utility functions and external library wrappers.
-- `src/main.tsx`: Root entry point for the React application.
+## Architecture
 
-## Remaining Work: Nutrition System
+**Production serving.** `backend/Dockerfile` is a multi-stage build that compiles the frontend and the backend, then copies `frontend/dist` into `./public` next to the backend's `dist/`. Express serves `public/` statically, and any non-`/api` path falls back to `index.html` so React Router works. Postgres is not published to the host.
 
-- **Backend**:
-  - Add routes for food management and nutrition tracking.
-  - Implement barcode lookup logic (prioritizing local DB, then Open Food Facts).
-  - Implement Zod validation for all nutrition-related inputs.
-  - Extend CSV import to include food items.
-- **Frontend**:
-  - Create UI for the food library.
-  - Create a scanner for barcode lookups.
-  - Build the nutrition dashboard and daily intake logging.
+**Container boot.** `docker-entrypoint.sh` runs `dist/db/migrate.js`, then `dist/db/seed.js`, then `dist/index.js`. `tsc` does not copy `.sql` files, so the Dockerfile copies `src/db/migrations` into `dist/db/migrations` by hand. `migrate.ts` resolves the migrations folder relative to its own file so it works from both `src/` (tsx) and `dist/`.
+
+**Data model** (`backend/src/db/schema.ts`): `workouts` → `workout_exercises` (ordered join, cascade on workout delete) → `sets` (one row per set). `exercises` are a DB-backed library with an `is_active` soft-retire flag; the join uses `onDelete: restrict` so an exercise with history cannot be hard-deleted. `weight_entries` is independent of workouts. `workout_type` is a Postgres enum: `Push | Pull | Legs | Upper`, shared by workouts and exercises. `Upper` is a workout type only: an Upper workout uses Push + Pull exercises (and Push defaults followed by Pull defaults); exercises are never `Upper` (frontend type `ExerciseType`).
+- Starting a workout (`POST /api/workouts` with `useDefaults: true`) adds the type's default exercises (`exercises.is_default`, ordered by `default_order`, editable via the Library star). Each copies the last session's sets (weights only), and `workout_exercises.notes` is pre-filled with last session's reps.
+- `sets.reps` is nullable: null means "pre-filled, not done yet". Any stats, volume, PR or "last session" code must filter with `loggedSets()` / `pickLastSession()` from `lib/analytics.ts`.
+- Drizzle `numeric` columns (`sets.weight`, `weight_entries.weight`) come back as **strings**. Routes convert them with `Number(...)` on read and `String(...)` on write.
+- The backend is ESM (`"type": "module"`, `NodeNext`), so relative imports must use the `.js` extension.
+- `seed.ts` imports `dotenv/config` before `client.js`, because `client.ts` reads `DATABASE_URL` when the module loads.
+
+**API** (`backend/src/index.ts` mounts the routers under `/api`): `exercises`, `workouts` (also nested routes for workout-exercises and sets), `weight`, `stats` (dashboard, PRs, per-exercise history), and `import`. Validation is done by hand inside each route; errors are returned as `{ error: string }`, which `frontend/src/lib/api.ts` turns into an `ApiError`.
+
+**CSV import** (`routes/csvImport.ts`) is two-phase for both weight and workouts: `POST /preview` validates rows and flags likely duplicates without writing, then `POST /commit` writes. Workout CSV columns are `date, workout_type, exercise, set_number, weight, reps, notes`. Exercise names must already exist in the library (matched case-insensitively). Rows are grouped by date + type into workouts, then by exercise.
+
+**Analytics** (`backend/src/lib/analytics.ts`) are deliberately simple and transparent: Epley 1RM, volume = weight × reps, and a "next target" hint based on the last top set. Keep them that way rather than adding "smart" algorithms.
+
+**Frontend.** Pages live in `src/pages/` and are routed in `App.tsx`. All HTTP goes through the typed `api` object in `src/lib/api.ts`, with shared response types in `src/lib/types.ts`; keep these in step with the backend's response shapes. Charts use Recharts, which Vite splits into its own chunk along with a vendor chunk.
+
+**Nutrition** (`routes/nutrition.ts` at `/api/nutrition`, `lib/nutrition.ts`, `lib/openFoodFacts.ts`; frontend `pages/Food.tsx`, `components/nutrition/`):
+- `foods` store facts **per serving**; `serving_grams` is optional, and without it a food can only be logged in servings. `fiber`/`sugar` null = unknown.
+- `food_entries` snapshot the food name and scaled facts when logged. Editing an entry's amount rescales its own snapshot, never re-reading the food, so editing or deleting a food doesn't change past days (`food_id` is set null on delete).
+- `nutrition_goals` is a single row with `id = 1`.
+- Open Food Facts is only called server-side, with a generic User-Agent: v2 product API for barcodes, `search.openfoodfacts.org` for name search. Results come back as unsaved `FoodDraft`s that the user reviews in `FoodForm` before saving. Barcode lookup checks saved foods first, including UPC/EAN leading-zero variants.
+- Barcode scanning is **from a photo** (`<input type="file" capture>`), not a live camera, because the site is served over plain HTTP and live camera needs HTTPS. `frontend/src/lib/barcode.ts` uses `BarcodeDetector` when present, otherwise a lazily imported `@zxing/browser` (iOS Safari has no `BarcodeDetector`).
+- `/trend` takes `end` from the client so "today" is the phone's local date, not the container's UTC.
+- Migration `0003_nutrition` drops leftover tables and enum types from an older, removed nutrition system before creating the new ones.

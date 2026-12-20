@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
-import { workouts, weightEntries, workoutExercises, exercises, foodEntries } from "../db/schema.js";
-import { desc, asc, eq, and, sql } from "drizzle-orm";
-import { estimateOneRepMax, setVolume } from "../lib/analytics.js";
+import { workouts, weightEntries, workoutExercises, exercises } from "../db/schema.js";
+import { desc, asc, eq } from "drizzle-orm";
+import { estimateOneRepMax, setVolume, loggedSets } from "../lib/analytics.js";
 
 export const statsRouter = Router();
 
@@ -49,7 +49,7 @@ statsRouter.get("/dashboard", async (_req, res) => {
     const workoutsThisWeek = allWorkouts.filter((w) => new Date(w.date) >= startOfWeek).length;
     const workoutsThisMonth = allWorkouts.filter((w) => new Date(w.date) >= startOfMonth).length;
 
-    const frequencyByType = { Push: 0, Pull: 0, Legs: 0 } as Record<string, number>;
+    const frequencyByType = { Push: 0, Pull: 0, Legs: 0, Upper: 0 } as Record<string, number>;
     for (const w of allWorkouts) frequencyByType[w.workoutType]++;
 
     const recentWorkouts = await db.query.workouts.findMany({
@@ -65,73 +65,11 @@ statsRouter.get("/dashboard", async (_req, res) => {
       exerciseNames: w.workoutExercises.map((we) => we.exercise.name),
       totalVolume: w.workoutExercises.reduce(
         (sum, we) =>
-          sum + we.sets.reduce((s, set) => s + setVolume(Number(set.weight), set.reps), 0),
+          sum +
+          loggedSets(we.sets).reduce((s, set) => s + setVolume(Number(set.weight), set.reps), 0),
         0
       ),
     }));
-
-    // --- Nutrition Summary ---
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayStr = today.toISOString().split('T')[0];
-    const todayUTC = new Date(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 0, 0, 0);
-
-    // Query entries and filter by date in JavaScript
-    const allFoodEntries = await db.query.foodEntries.findMany();
-    const foodEntriesToday = allFoodEntries.filter(entry => {
-      const entryDate = new Date(entry.timestamp);
-      entryDate.setHours(0, 0, 0, 0);
-      return entryDate.getTime() === todayUTC.getTime();
-    });
-    const dailyTotals = {
-      calories: 0,
-      protein: 0,
-      fat: 0,
-      carbs: 0,
-    };
-    for (const entry of foodEntriesToday) {
-      dailyTotals.calories += Number(entry.snapshotCalories);
-      dailyTotals.protein += Number(entry.snapshotProtein);
-      dailyTotals.fat += Number(entry.snapshotFat);
-      dailyTotals.carbs += Number(entry.snapshotCarbs);
-    }
-
-    // Get nutrition goals and calculate remaining values
-    const goal = await db.query.goals.findFirst({
-      where: (goals, { eq }) => eq(goals.id, 1),
-    });
-
-    // If no goal exists, use defaults
-    const nutritionGoal = goal || {
-      id: 1,
-      calories: 2000,
-      protein: 150,
-      fat: 65,
-      carbs: 250,
-    };
-
-    const nutritionProgress = {
-      calories: {
-        consumed: dailyTotals.calories,
-        goal: Number(nutritionGoal.calories),
-        remaining: Number(nutritionGoal.calories) - dailyTotals.calories,
-      },
-      protein: {
-        consumed: dailyTotals.protein,
-        goal: Number(nutritionGoal.protein),
-        remaining: Number(nutritionGoal.protein) - dailyTotals.protein,
-      },
-      fat: {
-        consumed: dailyTotals.fat,
-        goal: Number(nutritionGoal.fat),
-        remaining: Number(nutritionGoal.fat) - dailyTotals.fat,
-      },
-      carbs: {
-        consumed: dailyTotals.carbs,
-        goal: Number(nutritionGoal.carbs),
-        remaining: Number(nutritionGoal.carbs) - dailyTotals.carbs,
-      },
-    };
 
     res.json({
       weight: {
@@ -146,15 +84,6 @@ statsRouter.get("/dashboard", async (_req, res) => {
         thisMonth: workoutsThisMonth,
         frequencyByType,
         recent: recentWorkoutsSummary,
-        nutrition: {
-          date: todayStr,
-          calories: dailyTotals.calories,
-          protein: dailyTotals.protein,
-          fat: dailyTotals.fat,
-          carbs: dailyTotals.carbs,
-          goal: nutritionGoal,
-          progress: nutritionProgress,
-        },
       },
     });
   } catch (err) {
@@ -190,7 +119,7 @@ statsRouter.get("/prs", async (_req, res) => {
 
     for (const we of history) {
       const date = we.workout.date;
-      for (const s of we.sets) {
+      for (const s of loggedSets(we.sets)) {
         const weight = Number(s.weight);
         const oneRepMax = estimateOneRepMax(weight, s.reps);
         const existing = prByExerciseId.get(we.exerciseId);
@@ -261,19 +190,23 @@ statsRouter.get("/exercise/:id", async (req, res) => {
     // history can be entered out of chronological order.
     history.sort((a, b) => a.workout.date.localeCompare(b.workout.date));
 
+    // Sessions with no performed sets (e.g. a workout still in progress,
+    // with only pre-filled blank-rep sets) don't belong on the chart.
+    const performed = history.filter((we) => loggedSets(we.sets).length > 0);
+
     let bestWeight = 0;
     let bestReps = 0;
     let bestOneRepMax = 0;
     let bestOneRepMaxDate: string | null = null;
 
-    const progression = history.map((we) => {
+    const progression = performed.map((we) => {
       const workoutDate = we.workout.date;
       let sessionVolume = 0;
       let sessionTopWeight = 0;
       let sessionTopReps = 0;
       let sessionBestOneRepMax = 0;
 
-      for (const s of we.sets) {
+      for (const s of loggedSets(we.sets)) {
         const weight = Number(s.weight);
         sessionVolume += setVolume(weight, s.reps);
         if (weight > sessionTopWeight) sessionTopWeight = weight;
@@ -297,7 +230,7 @@ statsRouter.get("/exercise/:id", async (req, res) => {
         topWeight: sessionTopWeight,
         topReps: sessionTopReps,
         estimatedOneRepMax: sessionBestOneRepMax,
-        sets: we.sets.map((s) => ({ weight: Number(s.weight), reps: s.reps })),
+        sets: loggedSets(we.sets).map((s) => ({ weight: Number(s.weight), reps: s.reps })),
       };
     });
 

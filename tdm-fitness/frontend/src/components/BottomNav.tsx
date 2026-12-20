@@ -1,9 +1,10 @@
 import { NavLink } from "react-router-dom";
-import { LayoutDashboard, Dumbbell, History, Scale, Library } from "lucide-react";
+import { LayoutDashboard, Dumbbell, History, Scale, Library, Apple } from "lucide-react";
 
 const links = [
   { to: "/", label: "Home", icon: LayoutDashboard, end: true },
   { to: "/workout/start", label: "Workout", icon: Dumbbell },
+  { to: "/food", label: "Food", icon: Apple },
   { to: "/history", label: "History", icon: History },
   { to: "/weight", label: "Weight", icon: Scale },
   { to: "/exercises", label: "Library", icon: Library },
