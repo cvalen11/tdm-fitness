@@ -21,7 +21,7 @@ export default function Weight() {
     api.listWeight().then(setEntries).catch((e) => setError(e.message));
     // Reuse the backend's rolling-average calculation rather than
     // duplicating that math here.
-    api.dashboard().then((d) => setHistory(d.weight.history));
+    api.dashboard(todayIso()).then((d) => setHistory(d.weight.history));
   }
 
   useEffect(reload, []);

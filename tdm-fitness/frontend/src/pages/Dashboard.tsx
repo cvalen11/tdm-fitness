@@ -16,7 +16,7 @@ export default function Dashboard() {
   const [trend, setTrend] = useState<NutritionTrendPoint[]>([]);
 
   useEffect(() => {
-    api.dashboard().then(setStats).catch((e) => setError(e.message));
+    api.dashboard(todayIso()).then(setStats).catch((e) => setError(e.message));
     // Nutrition is a bonus here - if it fails, the rest of the dashboard still shows.
     api.nutritionDay(todayIso()).then(setToday).catch(() => {});
     api.nutritionTrend(todayIso(), 30).then(setTrend).catch(() => {});

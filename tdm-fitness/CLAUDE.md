@@ -51,7 +51,7 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 
 **Analytics** (`backend/src/lib/analytics.ts`) are deliberately simple and transparent: Epley 1RM, volume = weight × reps, and a "next target" hint based on the last top set. Keep them that way rather than adding "smart" algorithms.
 
-**Frontend.** Pages live in `src/pages/` and are routed in `App.tsx`. All HTTP goes through the typed `api` object in `src/lib/api.ts`, with shared response types in `src/lib/types.ts`; keep these in step with the backend's response shapes. Charts use Recharts, which Vite splits into its own chunk along with a vendor chunk.
+**Frontend.** Pages live in `src/pages/` and are routed in `App.tsx`. All HTTP goes through the typed `api` object in `src/lib/api.ts`, with shared response types in `src/lib/types.ts`; keep these in step with the backend's response shapes. On the workout page, field edits autosave through `useSaves` (`src/lib/useSaves.ts`), which keeps failed saves for retry, marks their boxes red and holds "Finish Workout" until they reach the server; don't call `api.update*` there directly. Charts use Recharts, which Vite splits into its own chunk along with a vendor chunk.
 
 **Nutrition** (`routes/nutrition.ts` at `/api/nutrition`, `lib/nutrition.ts`, `lib/openFoodFacts.ts`; frontend `pages/Food.tsx`, `components/nutrition/`):
 - `foods` store facts **per serving**; `serving_grams` is optional, and without it a food can only be logged in servings. `fiber`/`sugar` null = unknown.
@@ -59,5 +59,5 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - `nutrition_goals` is a single row with `id = 1`.
 - Open Food Facts is only called server-side, with a generic User-Agent: v2 product API for barcodes, `search.openfoodfacts.org` for name search. Results come back as unsaved `FoodDraft`s that the user reviews in `FoodForm` before saving. Barcode lookup checks saved foods first, including UPC/EAN leading-zero variants.
 - Barcode scanning is **live** (`components/nutrition/LiveScanner.tsx`: `getUserMedia` plus a frame loop; a code must be read in 2 frames in a row to be accepted). Phones only allow the camera on HTTPS, so over plain `http://<ip>:4000` the Scan tab falls back to taking a photo (`readBarcodeFromPhoto`). Decoding uses `BarcodeDetector` when present, otherwise a lazily imported `@zxing/browser` (iOS Safari has no `BarcodeDetector`).
-- `/trend` takes `end` from the client so "today" is the phone's local date, not the container's UTC.
+- `/trend` takes `end` (and `/api/stats/dashboard` takes `today`) from the client so "today" is the phone's local date, not the container's UTC.
 - Migration `0003_nutrition` drops leftover tables and enum types from an older, removed nutrition system before creating the new ones.

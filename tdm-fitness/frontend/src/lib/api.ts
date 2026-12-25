@@ -118,7 +118,8 @@ export const api = {
   deleteWeightEntry: (id: number) => request<void>(`/weight/${id}`, { method: "DELETE" }),
 
   // --- Stats ---
-  dashboard: () => request<DashboardStats>("/stats/dashboard"),
+  /** today = the phone's local date, which decides "this week" and "this month" */
+  dashboard: (today: string) => request<DashboardStats>(`/stats/dashboard?today=${today}`),
   exerciseStats: (exerciseId: number) => request<ExerciseStats>(`/stats/exercise/${exerciseId}`),
   prs: () => request<PrRecord[]>("/stats/prs"),
 

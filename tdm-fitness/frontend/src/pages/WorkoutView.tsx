@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import { Plus, ArrowLeft, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
-import type { Workout, Exercise, ExerciseType, WorkoutType } from "../lib/types";
-import ExerciseTracker from "../components/ExerciseTracker";
+import type { Workout, WorkoutExercise, Exercise, ExerciseType, WorkoutType } from "../lib/types";
+import { useSaves } from "../lib/useSaves";
+import ExerciseTracker, { saveKeysFor } from "../components/ExerciseTracker";
 import ConfirmDialog from "../components/ConfirmDialog";
 
 // Exercise types that belong to a workout type (Upper = Push + Pull).
@@ -25,17 +26,28 @@ export default function WorkoutView() {
   const [date, setDate] = useState("");
   const [confirmDeleteWorkout, setConfirmDeleteWorkout] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const saves = useSaves();
+  const reloadCount = useRef(0);
 
   async function reload() {
+    const current = ++reloadCount.current;
     try {
       const w = await api.getWorkout(workoutId);
+      // An older, slower response must not overwrite a newer one.
+      if (current !== reloadCount.current) return;
       setWorkout(w);
-      setNotes(w.notes ?? "");
-      setDate(w.date);
+      setError(null);
     } catch (e) {
+      if (current !== reloadCount.current) return;
       setError(e instanceof Error ? e.message : "Failed to load workout");
     }
   }
+
+  // Only when the saved value changes, so refreshing after another edit
+  // never wipes text that's still being typed or hasn't saved yet.
+  useEffect(() => setNotes(workout?.notes ?? ""), [workout?.notes]);
+  useEffect(() => setDate(workout?.date ?? ""), [workout?.date]);
 
   useEffect(() => {
     reload();
@@ -44,14 +56,18 @@ export default function WorkoutView() {
   useEffect(() => {
     if (workout) {
       setNewType(typesFor(workout.workoutType)[0]);
-      api.listExercises().then(setAllExercises);
+      api.listExercises().then(setAllExercises).catch(() => setError("Couldn't load the exercise list."));
     }
   }, [workout?.workoutType]);
 
   async function addExercise(exerciseId: number) {
-    await api.addExerciseToWorkout(workoutId, exerciseId);
-    setShowPicker(false);
-    reload();
+    try {
+      await api.addExerciseToWorkout(workoutId, exerciseId);
+      setShowPicker(false);
+      reload();
+    } catch {
+      setError("Couldn't add the exercise. Check your connection and try again.");
+    }
   }
 
   // Create a new library exercise and add it to this workout in one step.
@@ -68,31 +84,58 @@ export default function WorkoutView() {
     }
   }
 
-  async function removeExercise(workoutExerciseId: number) {
-    await api.removeExerciseFromWorkout(workoutExerciseId);
-    reload();
-  }
-
-  async function saveNotes() {
-    if (workout && notes !== (workout.notes ?? "")) {
-      await api.updateWorkout(workoutId, { notes });
+  async function removeExercise(we: WorkoutExercise) {
+    try {
+      await api.removeExerciseFromWorkout(we.id);
+      saves.forget(saveKeysFor(we));
+      reload();
+    } catch {
+      setError("Couldn't remove the exercise. Check your connection and try again.");
     }
   }
 
+  async function saveNotes() {
+    if (!workout || (notes === (workout.notes ?? "") && !saves.failed.has("notes"))) return;
+    if (await saves.save("notes", () => api.updateWorkout(workoutId, { notes }))) reload();
+  }
+
   async function saveDate(newDate: string) {
-    if (!newDate || newDate === workout?.date) return;
+    if (!newDate || (newDate === workout?.date && !saves.failed.has("date"))) return;
     setDate(newDate);
-    await api.updateWorkout(workoutId, { date: newDate });
-    reload();
+    if (await saves.save("date", () => api.updateWorkout(workoutId, { date: newDate }))) reload();
   }
 
   async function deleteWorkout() {
-    await api.deleteWorkout(workoutId);
-    navigate("/history");
+    try {
+      await api.deleteWorkout(workoutId);
+      navigate("/history");
+    } catch {
+      setConfirmDeleteWorkout(false);
+      setError("Couldn't delete the workout. Check your connection and try again.");
+    }
   }
 
-  if (error) return <p className="p-6 text-red-400">{error}</p>;
+  async function retrySaves() {
+    await saves.flush();
+    reload();
+  }
+
+  // Leave only once everything typed has reached the server. If something
+  // still can't be saved, stay here with the "not saved" banner showing.
+  async function leave(go: () => void) {
+    // iOS keeps a field focused when a button is tapped; blur saves it.
+    (document.activeElement as HTMLElement | null)?.blur();
+    setLeaving(true);
+    const allSaved = await saves.flush();
+    setLeaving(false);
+    if (allSaved) go();
+  }
+
+  if (error && !workout) return <p className="p-6 text-red-400">{error}</p>;
   if (!workout) return <p className="p-6 text-chalk-500">Loading...</p>;
+
+  const unsavedCount = saves.failed.size;
+  const showBanner = unsavedCount > 0 || error !== null;
 
   const usedExerciseIds = new Set(workout.workoutExercises.map((we) => we.exerciseId));
   const workoutTypes = typesFor(workout.workoutType);
@@ -101,9 +144,13 @@ export default function WorkoutView() {
   const otherOptions = unused.filter((e) => !workoutTypes.includes(e.workoutType as ExerciseType));
 
   return (
-    <div className="p-4 pb-32">
+    <div className={`p-4 ${showBanner ? "pb-48" : "pb-32"}`}>
       <div className="mb-4 flex items-center justify-between">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-1 text-chalk-500">
+        <button
+          onClick={() => leave(() => navigate(-1))}
+          disabled={leaving}
+          className="flex items-center gap-1 text-chalk-500"
+        >
           <ArrowLeft size={18} />
           Back
         </button>
@@ -123,7 +170,9 @@ export default function WorkoutView() {
           type="date"
           value={date}
           onChange={(e) => saveDate(e.target.value)}
-          className="rounded-lg border border-graphite-700 bg-graphite-900 px-2 py-1 text-lg font-bold text-chalk-100 tabular"
+          className={`rounded-lg border bg-graphite-900 px-2 py-1 text-lg font-bold text-chalk-100 tabular ${
+            saves.failed.has("date") ? "border-red-400" : "border-graphite-700"
+          }`}
         />
       </div>
       <p className="mt-1 text-xs text-chalk-500">
@@ -135,8 +184,10 @@ export default function WorkoutView() {
           <ExerciseTracker
             key={we.id}
             workoutExercise={we}
+            saves={saves}
             onChanged={reload}
-            onRemove={() => removeExercise(we.id)}
+            onRemove={() => removeExercise(we)}
+            onError={setError}
           />
         ))}
       </div>
@@ -251,16 +302,38 @@ export default function WorkoutView() {
           onBlur={saveNotes}
           placeholder="Optional notes about this workout..."
           rows={2}
-          className="w-full rounded-lg border border-graphite-700 bg-graphite-900 p-3 text-chalk-100 placeholder:text-chalk-500"
+          className={`w-full rounded-lg border bg-graphite-900 p-3 text-chalk-100 placeholder:text-chalk-500 ${
+            saves.failed.has("notes") ? "border-red-400" : "border-graphite-700"
+          }`}
         />
       </div>
 
-      <Link
-        to="/"
-        className="mt-6 block rounded-xl bg-iron-500 py-4 text-center text-lg font-semibold text-graphite-950"
+      <button
+        onClick={() => leave(() => navigate("/"))}
+        disabled={leaving}
+        className="mt-6 block w-full rounded-xl bg-iron-500 py-4 text-center text-lg font-semibold text-graphite-950 disabled:opacity-50"
       >
-        Finish Workout
-      </Link>
+        {leaving ? "Saving…" : "Finish Workout"}
+      </button>
+
+      {showBanner && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-lg items-center gap-3 rounded-xl border border-red-400 bg-graphite-800 p-3 text-sm text-chalk-100 shadow-lg"
+        >
+          <p className="flex-1">
+            {unsavedCount > 0
+              ? `${unsavedCount} change${unsavedCount === 1 ? "" : "s"} not saved. Check your connection and the red boxes.`
+              : error}
+          </p>
+          <button
+            onClick={unsavedCount > 0 ? retrySaves : () => setError(null)}
+            className="h-11 shrink-0 rounded-lg border border-graphite-700 px-4 font-medium text-iron-400 active:bg-graphite-700"
+          >
+            {unsavedCount > 0 ? "Retry" : "Dismiss"}
+          </button>
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirmDeleteWorkout}

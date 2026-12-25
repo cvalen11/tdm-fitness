@@ -67,6 +67,13 @@ export function pickLastSession<
   return candidates[0] ?? null;
 }
 
+/** Sunday of the week containing a YYYY-MM-DD date (no timezone drift). */
+export function startOfWeek(isoDate: string): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+  return d.toISOString().slice(0, 10);
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**

@@ -2,13 +2,24 @@ import { Router } from "express";
 import { db } from "../db/client.js";
 import { workouts, weightEntries, workoutExercises, exercises } from "../db/schema.js";
 import { desc, asc, eq } from "drizzle-orm";
-import { estimateOneRepMax, setVolume, loggedSets } from "../lib/analytics.js";
+import { estimateOneRepMax, setVolume, loggedSets, startOfWeek } from "../lib/analytics.js";
 
 export const statsRouter = Router();
 
-// GET /api/stats/dashboard - the home page overview
-statsRouter.get("/dashboard", async (_req, res) => {
+// GET /api/stats/dashboard?today=YYYY-MM-DD - the home page overview.
+// today comes from the client so "this week" and "this month" follow the
+// phone's local date, not the server's UTC date.
+statsRouter.get("/dashboard", async (req, res) => {
   try {
+    const today = req.query.today ?? new Date().toISOString().slice(0, 10);
+    if (
+      typeof today !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(today) ||
+      Number.isNaN(Date.parse(`${today}T00:00:00Z`))
+    ) {
+      return res.status(400).json({ error: "today must be YYYY-MM-DD" });
+    }
+
     // --- Weight ---
     const weightRows = await db
       .select()
@@ -35,19 +46,17 @@ statsRouter.get("/dashboard", async (_req, res) => {
     });
 
     // --- Workout counts ---
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    startOfWeek.setDate(now.getDate() - now.getDay());
-    startOfWeek.setHours(0, 0, 0, 0);
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    // Plain YYYY-MM-DD strings, which sort and compare chronologically.
+    const weekStart = startOfWeek(today);
+    const monthStart = `${today.slice(0, 7)}-01`;
 
     const allWorkouts = await db
       .select({ id: workouts.id, date: workouts.date, workoutType: workouts.workoutType })
       .from(workouts);
 
     const totalWorkouts = allWorkouts.length;
-    const workoutsThisWeek = allWorkouts.filter((w) => new Date(w.date) >= startOfWeek).length;
-    const workoutsThisMonth = allWorkouts.filter((w) => new Date(w.date) >= startOfMonth).length;
+    const workoutsThisWeek = allWorkouts.filter((w) => w.date >= weekStart).length;
+    const workoutsThisMonth = allWorkouts.filter((w) => w.date >= monthStart).length;
 
     const frequencyByType = { Push: 0, Pull: 0, Legs: 0, Upper: 0 } as Record<string, number>;
     for (const w of allWorkouts) frequencyByType[w.workoutType]++;
