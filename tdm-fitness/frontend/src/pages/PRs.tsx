@@ -47,16 +47,18 @@ export default function PRs() {
             <p className="mb-2 text-xs uppercase tracking-wide text-chalk-500">{type}</p>
             <div className="space-y-2">
               {typePrs.map((p) => (
-                <Link key={p.exercise.id} to={`/exercises/${p.exercise.id}`}>
+                <Link key={p.exercise.id} to={`/exercises/${p.exercise.id}`} className="block">
                   <Card>
                     <div className="flex items-center justify-between">
                       <p className="font-semibold text-chalk-100">{p.exercise.name}</p>
-                      <p className="text-sm tabular text-pr">Est. 1RM {p.bestOneRepMax}</p>
+                      <p className="text-sm tabular text-pr">
+                        {p.bestWeight > 0 ? `Est. 1RM ${p.bestOneRepMax}` : `${p.bestReps} reps`}
+                      </p>
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-chalk-500">
                       <span>
                         Best weight:{" "}
-                        <span className="tabular text-chalk-300">{p.bestWeight} lb</span> (
+                        <span className="tabular text-chalk-300">{p.bestWeight > 0 ? `${p.bestWeight} lb` : "bodyweight"}</span> (
                         {formatDate(p.bestWeightDate)})
                       </span>
                       <span>

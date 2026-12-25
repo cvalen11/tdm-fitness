@@ -6,6 +6,9 @@ import react from "@vitejs/plugin-react";
 // In production, Express serves the built frontend directly - no proxy needed.
 export default defineConfig({
   plugins: [react()],
+  // App icons and the web manifest. Not the usual "public": that name is
+  // git- and docker-ignored here, as the backend's build output folder.
+  publicDir: "static",
   server: {
     host: true,
     proxy: {

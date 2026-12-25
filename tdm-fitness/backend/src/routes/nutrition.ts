@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { foods, foodEntries, nutritionGoals, weightEntries } from "../db/schema.js";
+import { foods, foodEntries, nutritionGoals, savedMeals, savedMealItems, weightEntries } from "../db/schema.js";
 import {
   MEALS,
   type Meal,
@@ -14,11 +14,13 @@ import {
   servingsFor,
   sumFacts,
 } from "../lib/nutrition.js";
+import { addDays } from "../lib/analytics.js";
+import { isIsoDate, requireIntParams } from "../lib/validate.js";
 import { lookupBarcode, searchProducts, OffUnavailableError } from "../lib/openFoodFacts.js";
 
 export const nutritionRouter = Router();
+requireIntParams(nutritionRouter, "id");
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BARCODE_RE = /^\d{6,32}$/;
 
 // --- Validation helpers (hand-rolled, like the rest of the API) ---
@@ -58,7 +60,7 @@ function optionalText(v: unknown, field: string, max: number): string | null {
 }
 
 function parseDate(v: unknown, field = "date"): string {
-  if (typeof v !== "string" || !DATE_RE.test(v)) fail(`${field} must be YYYY-MM-DD`);
+  if (!isIsoDate(v)) fail(`${field} must be a real date (YYYY-MM-DD)`);
   return v;
 }
 
@@ -383,6 +385,46 @@ nutritionRouter.post("/entries", async (req, res) => {
   }
 });
 
+// POST /api/nutrition/entries/quick { date, meal, name?, calories, protein?,
+// carbs?, fat? } - log numbers without saving a food (e.g. eating out).
+nutritionRouter.post("/entries/quick", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const date = parseDate(body.date);
+    const meal = parseMeal(body.meal);
+    const amount = (key: string) => {
+      const n = optionalNumber(body[key], key) ?? 0;
+      if (n > 99_999) fail(`${key} is too large`);
+      return n;
+    };
+    const facts: Facts = {
+      calories: amount("calories"),
+      protein: amount("protein"),
+      carbs: amount("carbs"),
+      fat: amount("fat"),
+      fiber: null,
+      sugar: null,
+    };
+    if (facts.calories <= 0) fail("calories must be more than 0");
+    const [created] = await db
+      .insert(foodEntries)
+      .values({
+        date,
+        meal,
+        foodId: null,
+        foodName: optionalText(body.name, "name", 200) ?? "Quick add",
+        amount: "1",
+        unit: "serving",
+        servings: "1",
+        ...factsToRow(facts),
+      })
+      .returning();
+    res.status(201).json(created);
+  } catch (err) {
+    handleError(res, err, "quick add");
+  }
+});
+
 // PATCH /api/nutrition/entries/:id { amount?, unit?, meal?, date? } - a new
 // amount rescales the entry's own snapshot, so later edits to the food
 // never leak into past days.
@@ -475,6 +517,123 @@ nutritionRouter.post("/entries/copy", async (req, res) => {
   }
 });
 
+// --- Saved meals ---
+
+// GET /api/nutrition/meals - saved meals with their items and calories.
+nutritionRouter.get("/meals", async (_req, res) => {
+  try {
+    const meals = await db.query.savedMeals.findMany({
+      orderBy: [asc(savedMeals.name), asc(savedMeals.id)],
+      with: { items: { with: { food: true }, orderBy: [asc(savedMealItems.id)] } },
+    });
+    res.json(
+      meals.map((m) => ({
+        id: m.id,
+        name: m.name,
+        itemNames: m.items.map((i) => i.foodName),
+        totals: sumFacts(m.items.map((i) => savedItemValues(i).facts)),
+      }))
+    );
+  } catch (err) {
+    handleError(res, err, "fetch saved meals");
+  }
+});
+
+type SavedItem = typeof savedMealItems.$inferSelect & { food: typeof foods.$inferSelect | null };
+
+/** An item's name and facts today: from its food, or its snapshot if the food is gone. */
+function savedItemValues(item: SavedItem): { servings: number; facts: Facts } {
+  if (item.food) {
+    const grams = item.food.servingGrams === null ? null : Number(item.food.servingGrams);
+    const servings = servingsFor(Number(item.amount), item.unit, grams);
+    if (servings !== null) return { servings, facts: scaleFacts(factsFromRow(item.food), servings) };
+  }
+  return { servings: Number(item.servings), facts: factsFromRow(item) };
+}
+
+// POST /api/nutrition/meals { name, date, meal } - save what's logged for a
+// meal on a day.
+nutritionRouter.post("/meals", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const name = optionalText(body.name, "name", 100);
+    if (!name) fail("Give the meal a name");
+    const date = parseDate(body.date);
+    const meal = parseMeal(body.meal);
+
+    const entries = await db
+      .select()
+      .from(foodEntries)
+      .where(and(eq(foodEntries.date, date), eq(foodEntries.meal, meal)))
+      .orderBy(asc(foodEntries.createdAt), asc(foodEntries.id));
+    if (entries.length === 0) fail("Nothing is logged for that meal");
+
+    const created = await db.transaction(async (tx) => {
+      const [saved] = await tx.insert(savedMeals).values({ name }).returning();
+      await tx.insert(savedMealItems).values(
+        entries.map(({ id: _id, date: _d, meal: _m, createdAt: _c, ...item }) => ({
+          ...item,
+          savedMealId: saved.id,
+        }))
+      );
+      return saved;
+    });
+    res.status(201).json({ id: created.id, name: created.name });
+  } catch (err) {
+    handleError(res, err, "save meal");
+  }
+});
+
+// POST /api/nutrition/meals/:id/log { date, meal } - log every item.
+nutritionRouter.post("/meals/:id/log", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const date = parseDate(body.date);
+    const meal = parseMeal(body.meal);
+    const saved = await db.query.savedMeals.findFirst({
+      where: eq(savedMeals.id, Number(req.params.id)),
+      with: { items: { with: { food: true }, orderBy: [asc(savedMealItems.id)] } },
+    });
+    if (!saved) return res.status(404).json({ error: "Saved meal not found" });
+
+    const logged = await db
+      .insert(foodEntries)
+      .values(
+        saved.items.map((item) => {
+          const { servings, facts } = savedItemValues(item);
+          return {
+            date,
+            meal,
+            foodId: item.foodId,
+            foodName: item.foodName,
+            amount: item.amount,
+            unit: item.unit,
+            servings: String(round(servings, 3)),
+            ...factsToRow(facts),
+          };
+        })
+      )
+      .returning({ id: foodEntries.id });
+    res.status(201).json({ logged: logged.length });
+  } catch (err) {
+    handleError(res, err, "log saved meal");
+  }
+});
+
+// DELETE /api/nutrition/meals/:id - days it was logged on keep their entries.
+nutritionRouter.delete("/meals/:id", async (req, res) => {
+  try {
+    const deleted = await db
+      .delete(savedMeals)
+      .where(eq(savedMeals.id, Number(req.params.id)))
+      .returning();
+    if (deleted.length === 0) return res.status(404).json({ error: "Saved meal not found" });
+    res.status(204).send();
+  } catch (err) {
+    handleError(res, err, "delete saved meal");
+  }
+});
+
 // --- Goals ---
 
 nutritionRouter.get("/goals", async (_req, res) => {
@@ -508,12 +667,6 @@ nutritionRouter.put("/goals", async (req, res) => {
 });
 
 // --- Trend: calories vs weight ---
-
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 // GET /api/nutrition/trend?end=YYYY-MM-DD&days=60 - one point per day:
 // calories logged and body weight, each with a 7-day average (over days

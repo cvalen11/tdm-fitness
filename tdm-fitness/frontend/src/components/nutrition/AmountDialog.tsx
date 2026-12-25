@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AmountUnit, Facts, Meal } from "../../lib/types";
 import { MEALS, MEAL_LABELS, fmt, scaleFacts, servingsFor } from "../../lib/nutrition";
+import { useDialog } from "../../lib/useDialog";
 
 export type AmountValues = { amount: number; unit: AmountUnit; meal: Meal };
 
@@ -40,6 +41,8 @@ export default function AmountDialog({
   const [meal, setMeal] = useState<Meal>(initial.meal);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const ref = useDialog<HTMLDivElement>(onCancel);
 
   const n = Number(amount);
   const valid = amount.trim() !== "" && Number.isFinite(n) && n > 0;
@@ -82,7 +85,12 @@ export default function AmountDialog({
   return (
     <div className="fixed inset-0 z-[48] flex items-end justify-center bg-black/60" onClick={onCancel}>
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-graphite-700 bg-graphite-900 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className="outline-none max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-graphite-700 bg-graphite-900 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="text-lg font-semibold text-chalk-100">{title}</h3>
@@ -105,6 +113,7 @@ export default function AmountDialog({
               <button
                 key={u}
                 onClick={() => switchUnit(u)}
+                aria-pressed={unit === u}
                 disabled={u === "g" && !servingGrams}
                 className={`flex-1 rounded-md py-2 text-sm font-medium disabled:opacity-40 ${
                   unit === u ? "bg-iron-500 text-graphite-950" : "text-chalk-300"
@@ -147,6 +156,7 @@ export default function AmountDialog({
             <button
               key={m}
               onClick={() => setMeal(m)}
+              aria-pressed={meal === m}
               className={`rounded-lg py-2 text-sm font-medium ${
                 meal === m ? "bg-iron-500 text-graphite-950" : "border border-graphite-700 text-chalk-300"
               }`}

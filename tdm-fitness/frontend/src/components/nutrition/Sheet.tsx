@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { X, ArrowLeft } from "lucide-react";
+import { useDialog } from "../../lib/useDialog";
 
 /** Full-screen panel that slides over the page (sits above the bottom nav). */
 export default function Sheet({
@@ -16,8 +17,17 @@ export default function Sheet({
   children: ReactNode;
   z?: string;
 }) {
+  const ref = useDialog<HTMLDivElement>(onBack ?? onClose);
+
   return (
-    <div className={`fixed inset-0 ${z} flex flex-col bg-graphite-950`}>
+    <div
+      ref={ref}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      tabIndex={-1}
+      className={`fixed inset-0 ${z} flex flex-col bg-graphite-950 outline-none`}
+    >
       <div className="flex items-center gap-2 border-b border-graphite-700 px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         {onBack && (
           <button onClick={onBack} className="rounded-full p-1.5 text-chalk-300" aria-label="Back">

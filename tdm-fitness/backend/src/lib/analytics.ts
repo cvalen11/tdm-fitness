@@ -33,9 +33,12 @@ export function suggestNextTarget(lastSets: SetInput[]): {
 
   return {
     basedOn: topSet,
-    suggestion: `Last time: ${topSet.weight} x ${topSet.reps}. Try ${topSet.weight} x ${
-      topSet.reps + 1
-    }, or add weight if that felt easy.`,
+    suggestion:
+      topSet.weight === 0
+        ? `Last time: ${topSet.reps} reps. Try ${topSet.reps + 1}.`
+        : `Last time: ${topSet.weight} x ${topSet.reps}. Try ${topSet.weight} x ${
+            topSet.reps + 1
+          }, or add weight if that felt easy.`,
   };
 }
 
@@ -67,11 +70,36 @@ export function pickLastSession<
   return candidates[0] ?? null;
 }
 
+/**
+ * An exercise's all-time bests. Bodyweight sets (weight 0) have no useful
+ * weight or 1RM, so their record is reps.
+ */
+export type ExerciseBest = { weight: number; oneRepMax: number; bodyweightReps: number };
+
+export function exerciseBest(sets: SetInput[]): ExerciseBest | null {
+  if (sets.length === 0) return null;
+  const best: ExerciseBest = { weight: 0, oneRepMax: 0, bodyweightReps: 0 };
+  for (const s of sets) {
+    if (s.weight > 0) {
+      best.weight = Math.max(best.weight, s.weight);
+      best.oneRepMax = Math.max(best.oneRepMax, estimateOneRepMax(s.weight, s.reps));
+    } else {
+      best.bodyweightReps = Math.max(best.bodyweightReps, s.reps);
+    }
+  }
+  return best;
+}
+
+/** Shift a YYYY-MM-DD date by whole days (no timezone drift). */
+export function addDays(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 /** Sunday of the week containing a YYYY-MM-DD date (no timezone drift). */
 export function startOfWeek(isoDate: string): string {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
-  return d.toISOString().slice(0, 10);
+  return addDays(isoDate, -new Date(`${isoDate}T00:00:00Z`).getUTCDay());
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

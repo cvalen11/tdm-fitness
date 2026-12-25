@@ -72,7 +72,7 @@ export default function ExerciseDetail() {
               </button>
             ))}
           </div>
-          <div className="h-40">
+          <div className="h-40" role="img" aria-label={`${metricLabels[metric]} over time`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={stats.progression}>
                 <XAxis
@@ -105,7 +105,7 @@ export default function ExerciseDetail() {
                 <p className="text-xs tabular text-chalk-500">Est. 1RM {p.estimatedOneRepMax}</p>
               </div>
               <p className="mt-1 text-sm tabular text-chalk-300">
-                {p.sets.map((s) => `${s.weight}x${s.reps}`).join(", ")}
+                {p.sets.map((s) => (s.weight > 0 ? `${s.weight}x${s.reps}` : `${s.reps} reps`)).join(", ")}
               </p>
             </Card>
           ))}

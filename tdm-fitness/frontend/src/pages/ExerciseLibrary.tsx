@@ -20,6 +20,22 @@ export default function ExerciseLibrary() {
   const [newType, setNewType] = useState<ExerciseType>("Push");
   const [error, setError] = useState<string | null>(null);
 
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Runs a change, then refreshes. Failures show above the list.
+  async function run(change: () => Promise<unknown>): Promise<boolean> {
+    setActionError(null);
+    try {
+      await change();
+      return true;
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "That didn't save. Try again.");
+      return false;
+    } finally {
+      reload();
+    }
+  }
+
   function reload() {
     api.listExercises(true).then(setExercises).catch((e) => setError(e.message));
   }
@@ -28,20 +44,17 @@ export default function ExerciseLibrary() {
 
   async function addExercise() {
     if (!newName.trim()) return;
-    await api.createExercise({ name: newName.trim(), workoutType: newType });
+    if (!(await run(() => api.createExercise({ name: newName.trim(), workoutType: newType })))) return;
     setNewName("");
     setShowAdd(false);
-    reload();
   }
 
   async function toggleActive(ex: Exercise) {
-    await api.updateExercise(ex.id, { isActive: !ex.isActive });
-    reload();
+    await run(() => api.updateExercise(ex.id, { isActive: !ex.isActive }));
   }
 
   async function toggleDefault(ex: Exercise) {
-    await api.updateExercise(ex.id, { isDefault: !ex.isDefault });
-    reload();
+    await run(() => api.updateExercise(ex.id, { isDefault: !ex.isDefault }));
   }
 
   // Swap an exercise with its neighbour in its type's default list, then
@@ -52,13 +65,14 @@ export default function ExerciseLibrary() {
     const target = index + direction;
     if (target < 0 || target >= list.length) return;
     [list[index], list[target]] = [list[target], list[index]];
-    await Promise.all(
-      list
-        .map((ex, i) => ({ ex, order: i + 1 }))
-        .filter(({ ex, order }) => ex.defaultOrder !== order)
-        .map(({ ex, order }) => api.updateExercise(ex.id, { defaultOrder: order }))
+    await run(() =>
+      Promise.all(
+        list
+          .map((ex, i) => ({ ex, order: i + 1 }))
+          .filter(({ ex, order }) => ex.defaultOrder !== order)
+          .map(({ ex, order }) => api.updateExercise(ex.id, { defaultOrder: order }))
+      )
     );
-    reload();
   }
 
   if (error) return <p className="p-6 text-red-400">{error}</p>;
@@ -86,12 +100,19 @@ export default function ExerciseLibrary() {
         </div>
       </div>
 
+      {actionError && (
+        <p role="alert" className="mb-3 text-sm text-red-400">
+          {actionError}
+        </p>
+      )}
+
       {showAdd && (
         <div className="mb-4 rounded-xl border border-graphite-700 bg-graphite-900 p-3">
           <input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Exercise name"
+            aria-label="Exercise name"
             className="mb-2 w-full rounded-lg border border-graphite-700 bg-graphite-800 p-3 text-chalk-100 placeholder:text-chalk-500"
           />
           <div className="mb-3 flex gap-2">
@@ -140,7 +161,8 @@ export default function ExerciseLibrary() {
                   <button
                     onClick={() => toggleDefault(ex)}
                     className="mr-2 p-1"
-                    aria-label={ex.isDefault ? "Remove from defaults" : "Make default"}
+                    aria-label={`Default exercise: ${ex.name}`}
+                    aria-pressed={ex.isDefault}
                     title={ex.isDefault ? "Default - added automatically" : "Not a default"}
                   >
                     <Star
@@ -160,7 +182,7 @@ export default function ExerciseLibrary() {
                         onClick={() => moveDefault(type, i, -1)}
                         disabled={i === 0}
                         className="p-1 text-chalk-500 disabled:opacity-30"
-                        aria-label="Move up"
+                        aria-label={`Move ${ex.name} up`}
                       >
                         <ChevronUp size={18} />
                       </button>
@@ -168,7 +190,7 @@ export default function ExerciseLibrary() {
                         onClick={() => moveDefault(type, i, 1)}
                         disabled={i === defaultCount - 1}
                         className="p-1 text-chalk-500 disabled:opacity-30"
-                        aria-label="Move down"
+                        aria-label={`Move ${ex.name} down`}
                       >
                         <ChevronDown size={18} />
                       </button>

@@ -39,6 +39,8 @@ export type Workout = {
   workoutType: WorkoutType;
   notes: string | null;
   createdAt: string;
+  /** null = still open */
+  finishedAt: string | null;
   workoutExercises: WorkoutExercise[];
 };
 
@@ -47,6 +49,7 @@ export type WorkoutSummary = {
   date: string;
   workoutType: WorkoutType;
   notes: string | null;
+  isOpen: boolean;
   exerciseCount: number;
   setCount: number;
   totalVolume: number;
@@ -64,8 +67,88 @@ export type WeightEntry = {
 export type LastPerformance = {
   lastWorkout: { date: string; sets: SetRecord[] } | null;
   suggestion: { basedOn: { weight: number; reps: number }; suggestion: string } | null;
-  allTimeBest: { weight: number; oneRepMax: number } | null;
+  /** bodyweightReps: most reps in a set with no added weight */
+  allTimeBest: { weight: number; oneRepMax: number; bodyweightReps: number } | null;
 };
+
+export type Settings = {
+  /** workouts per week */
+  weeklyGoal: number;
+  /** 0 = rest timer off */
+  restSeconds: number;
+  barWeight: number;
+};
+
+export type Streak = { current: number; best: number; thisWeek: number; weeklyGoal: number };
+
+export type Milestone = {
+  id: string;
+  group: string;
+  title: string;
+  detail: string;
+  target: number;
+  progress: number;
+  achievedOn: string | null;
+  workoutId: number | null;
+};
+
+export type WorkoutResult = {
+  id: number;
+  date: string;
+  workoutType: WorkoutType;
+  durationMinutes: number | null;
+  setsDone: number;
+  setsPlanned: number;
+  volume: number;
+  previous: { date: string; volume: number } | null;
+  prs: {
+    exerciseId: number;
+    name: string;
+    kind: "weight" | "oneRepMax" | "reps";
+    value: number;
+    previous: number;
+  }[];
+  exercises: {
+    exerciseId: number;
+    name: string;
+    sets: { weight: number; reps: number }[];
+    isFirstTime: boolean;
+  }[];
+  milestones: Milestone[];
+  weeklyGoal: number;
+  streak: Omit<Streak, "weeklyGoal">;
+};
+
+export type ProgressStats = {
+  streak: Streak;
+  totals: { workouts: number; volume: number; comparison: string | null };
+  /** One item per workout, oldest first. */
+  days: { id: number; date: string; workoutType: WorkoutType }[];
+  milestones: Milestone[];
+  years: number[];
+};
+
+export type YearReview = {
+  year: number;
+  workouts: number;
+  daysTrained: number;
+  sets: number;
+  reps: number;
+  volume: number;
+  comparison: string | null;
+  prCount: number;
+  /** Workouts per month, January first. */
+  byMonth: number[];
+  /** day 0 = Sunday */
+  topWeekday: { day: number; workouts: number } | null;
+  favoriteExercise: { name: string; sets: number } | null;
+  bestStreakWeeks: number;
+  bestLifts: { exerciseId: number; name: string; bestWeight: number; oneRepMax: number; gain: number }[];
+  weightChange: number | null;
+  foodDays: number;
+};
+
+export type SavedMeal = { id: number; name: string; itemNames: string[]; totals: Facts };
 
 export type DashboardStats = {
   weight: {
@@ -86,7 +169,10 @@ export type DashboardStats = {
       exerciseNames: string[];
       totalVolume: number;
     }[];
+    open: { id: number; date: string; workoutType: WorkoutType; setsDone: number } | null;
+    upNext: { workoutType: WorkoutType; lastDate: string; daysAgo: number } | null;
   };
+  streak: Streak;
 };
 
 export type ExerciseStats = {

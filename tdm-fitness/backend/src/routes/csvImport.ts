@@ -2,11 +2,9 @@ import { Router } from "express";
 import { parse } from "csv-parse/sync";
 import { db } from "../db/client.js";
 import { weightEntries, workouts, workoutExercises, sets, exercises } from "../db/schema.js";
-import { and, eq } from "drizzle-orm";
+import { isIsoDate } from "../lib/validate.js";
 
 export const csvImportRouter = Router();
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 type RowResult<T> = {
   row: number;
@@ -29,7 +27,7 @@ function validateWeightRows(records: Record<string, string>[]): RowResult<{
     const weightRaw = (r.weight ?? "").trim();
     const notes = (r.notes ?? "").trim() || null;
 
-    if (!DATE_RE.test(date)) {
+    if (!isIsoDate(date)) {
       return { row: rowNum, data: null, valid: false, error: `Invalid date "${date}" (expected YYYY-MM-DD)` };
     }
     const weight = Number(weightRaw);
@@ -153,7 +151,7 @@ async function validateWorkoutRows(
     const repsRaw = (r.reps ?? "").trim();
     const notes = (r.notes ?? "").trim() || null;
 
-    if (!DATE_RE.test(date)) {
+    if (!isIsoDate(date)) {
       return { row: rowNum, data: null, valid: false, error: `Invalid date "${date}"` };
     }
     if (!["Push", "Pull", "Legs", "Upper"].includes(workoutType)) {
@@ -324,7 +322,11 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
 
         const [workout] = await tx
           .insert(workouts)
-          .values({ date, workoutType: workoutType as "Push" | "Pull" | "Legs" | "Upper" })
+          .values({
+            date,
+            workoutType: workoutType as "Push" | "Pull" | "Legs" | "Upper",
+            finishedAt: new Date(),
+          })
           .returning();
         workoutsCreated++;
 

@@ -1,10 +1,28 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
 import { exercises } from "../db/schema.js";
-import { and, asc, eq, sql } from "drizzle-orm";
-import { suggestNextTarget, estimateOneRepMax, loggedSets, pickLastSession } from "../lib/analytics.js";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { requireIntParams } from "../lib/validate.js";
+import { suggestNextTarget, exerciseBest, loggedSets, pickLastSession } from "../lib/analytics.js";
 
 export const exercisesRouter = Router();
+requireIntParams(exercisesRouter, "id");
+
+/**
+ * Error for a new exercise name, or null when it's free. Names are unique
+ * ignoring case and type, because CSV import matches exercises by name.
+ */
+async function nameError(name: unknown, exceptId = 0): Promise<string | null> {
+  if (typeof name !== "string" || !name.trim()) return "name is required";
+  if (name.trim().length > 100) return "name must be at most 100 characters";
+  const [taken] = await db
+    .select({ name: exercises.name, isActive: exercises.isActive })
+    .from(exercises)
+    .where(and(sql`lower(${exercises.name}) = ${name.trim().toLowerCase()}`, ne(exercises.id, exceptId)))
+    .limit(1);
+  if (!taken) return null;
+  return `"${taken.name}" is already in the library${taken.isActive ? "" : " (deactivated)"}.`;
+}
 
 // GET /api/exercises - list all exercises (active by default), grouped by
 // workout type on the frontend. Kept simple for now; filtering/pagination
@@ -27,9 +45,8 @@ exercisesRouter.get("/", async (req, res) => {
 exercisesRouter.post("/", async (req, res) => {
   try {
     const { name, workoutType } = req.body;
-    if (!name || typeof name !== "string" || !name.trim()) {
-      return res.status(400).json({ error: "name is required" });
-    }
+    const invalid = await nameError(name);
+    if (invalid) return res.status(400).json({ error: invalid });
     if (!["Push", "Pull", "Legs"].includes(workoutType)) {
       return res.status(400).json({ error: "workoutType must be Push, Pull, or Legs" });
     }
@@ -52,8 +69,17 @@ exercisesRouter.patch("/:id", async (req, res) => {
     const { name, workoutType, isActive, isDefault, defaultOrder } = req.body;
 
     const updates: Partial<typeof exercises.$inferInsert> = {};
-    if (name !== undefined) updates.name = name;
-    if (workoutType !== undefined) updates.workoutType = workoutType;
+    if (name !== undefined) {
+      const invalid = await nameError(name, id);
+      if (invalid) return res.status(400).json({ error: invalid });
+      updates.name = name.trim();
+    }
+    if (workoutType !== undefined) {
+      if (!["Push", "Pull", "Legs"].includes(workoutType)) {
+        return res.status(400).json({ error: "workoutType must be Push, Pull, or Legs" });
+      }
+      updates.workoutType = workoutType;
+    }
     if (isActive !== undefined) updates.isActive = isActive;
     if (isDefault !== undefined) updates.isDefault = Boolean(isDefault);
     if (defaultOrder !== undefined) updates.defaultOrder = Number(defaultOrder);
@@ -143,20 +169,12 @@ exercisesRouter.get("/:id/last-performance", async (req, res) => {
 
     // All-time best, computed from every set ever logged for this
     // exercise except the workout currently being edited.
-
-    let bestWeight = 0;
-    let bestOneRepMax = 0;
-    for (const we of historyForPr) {
-      if (excludeWorkoutId !== null && we.workoutId === excludeWorkoutId) continue;
-      for (const s of loggedSets(we.sets)) {
-        const weight = Number(s.weight);
-        if (weight > bestWeight) bestWeight = weight;
-        const oneRepMax = estimateOneRepMax(weight, s.reps);
-        if (oneRepMax > bestOneRepMax) bestOneRepMax = oneRepMax;
-      }
-    }
-    const allTimeBest =
-      bestWeight > 0 ? { weight: bestWeight, oneRepMax: bestOneRepMax } : null;
+    const allTimeBest = exerciseBest(
+      historyForPr
+        .filter((we) => we.workoutId !== excludeWorkoutId)
+        .flatMap((we) => loggedSets(we.sets))
+        .map((s) => ({ weight: Number(s.weight), reps: s.reps }))
+    );
 
     if (!lastWorkoutExercise) {
       return res.json({ lastWorkout: null, suggestion: null, allTimeBest });

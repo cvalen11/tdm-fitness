@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Copy, Plus, Target } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, Copy, Plus, Target } from "lucide-react";
 import { api } from "../lib/api";
 import type { FoodEntry, Meal, NutritionDay } from "../lib/types";
 import { todayIso, formatDate } from "../lib/format";
@@ -9,6 +9,7 @@ import Card from "../components/Card";
 import AddFoodSheet from "../components/nutrition/AddFoodSheet";
 import AmountDialog from "../components/nutrition/AmountDialog";
 import GoalBars from "../components/nutrition/GoalBars";
+import SaveMealDialog from "../components/nutrition/SaveMealDialog";
 
 export default function Food() {
   const [params, setParams] = useSearchParams();
@@ -19,6 +20,7 @@ export default function Food() {
   const [error, setError] = useState<string | null>(null);
   const [addingTo, setAddingTo] = useState<Meal | null>(null);
   const [editing, setEditing] = useState<FoodEntry | null>(null);
+  const [savingMeal, setSavingMeal] = useState<Meal | null>(null);
   const [copyMsg, setCopyMsg] = useState<string | null>(null);
 
   function reload() {
@@ -98,7 +100,7 @@ export default function Food() {
             <GoalBars totals={day.totals} goals={day.goals} />
           </Card>
 
-          {copyMsg && <p className="text-sm text-chalk-500">{copyMsg}</p>}
+          {copyMsg && <p role="status" className="text-sm text-chalk-500">{copyMsg}</p>}
 
           {day.meals.map(({ meal, entries, totals }) => (
             <Card key={meal} className="p-0">
@@ -120,6 +122,16 @@ export default function Food() {
                       title="Copy from yesterday"
                     >
                       <Copy size={18} />
+                    </button>
+                  )}
+                  {entries.length > 0 && (
+                    <button
+                      onClick={() => setSavingMeal(meal)}
+                      className="rounded-lg p-2.5 text-chalk-500"
+                      aria-label={`Save ${MEAL_LABELS[meal]} as a meal`}
+                      title="Save as a meal"
+                    >
+                      <Bookmark size={18} />
                     </button>
                   )}
                   <button
@@ -162,6 +174,18 @@ export default function Food() {
           meal={addingTo}
           onClose={() => setAddingTo(null)}
           onLogged={reload}
+        />
+      )}
+
+      {savingMeal && (
+        <SaveMealDialog
+          date={date}
+          meal={savingMeal}
+          onClose={() => setSavingMeal(null)}
+          onSaved={(name) => {
+            setSavingMeal(null);
+            setCopyMsg(`Saved "${name}". Find it under Meals when you add food.`);
+          }}
         />
       )}
 

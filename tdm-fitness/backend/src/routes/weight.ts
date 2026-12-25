@@ -1,9 +1,19 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
 import { weightEntries } from "../db/schema.js";
-import { asc, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
+import { isIsoDate, requireIntParams } from "../lib/validate.js";
 
 export const weightRouter = Router();
+requireIntParams(weightRouter, "id");
+
+function entryError(date: unknown, weight: unknown): string | null {
+  if (date !== undefined && !isIsoDate(date)) return "date must be a real date (YYYY-MM-DD)";
+  if (weight !== undefined && !(typeof weight === "number" && weight > 0 && weight < 1000)) {
+    return "weight must be a number from 1 to 999";
+  }
+  return null;
+}
 
 // GET /api/weight - all entries, most recent first
 weightRouter.get("/", async (_req, res) => {
@@ -26,6 +36,8 @@ weightRouter.post("/", async (req, res) => {
     if (!date || weight === undefined) {
       return res.status(400).json({ error: "date and weight are required" });
     }
+    const invalid = entryError(date, weight);
+    if (invalid) return res.status(400).json({ error: invalid });
 
     const [created] = await db
       .insert(weightEntries)
@@ -43,6 +55,8 @@ weightRouter.patch("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
     const { date, weight, notes } = req.body;
+    const invalid = entryError(date, weight);
+    if (invalid) return res.status(400).json({ error: invalid });
 
     const updates: Partial<typeof weightEntries.$inferInsert> = {};
     if (date !== undefined) updates.date = date;

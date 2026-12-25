@@ -5,6 +5,8 @@ import type { WorkoutSummary } from "../lib/types";
 import { formatDate } from "../lib/format";
 import Card from "../components/Card";
 
+const PAGE_SIZE = 30;
+
 const typeColors: Record<string, string> = {
   Push: "text-iron-400",
   Pull: "text-pr",
@@ -16,9 +18,34 @@ export default function History() {
   const [workouts, setWorkouts] = useState<WorkoutSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+
   useEffect(() => {
-    api.listWorkouts().then(setWorkouts).catch((e) => setError(e.message));
+    api
+      .listWorkouts(0, PAGE_SIZE)
+      .then((page) => {
+        setWorkouts(page);
+        setHasMore(page.length === PAGE_SIZE);
+      })
+      .catch((e) => setError(e.message));
   }, []);
+
+  async function loadMore() {
+    if (!workouts) return;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = await api.listWorkouts(workouts.length, PAGE_SIZE);
+      setWorkouts([...workouts, ...page]);
+      setHasMore(page.length === PAGE_SIZE);
+    } catch {
+      setMoreError("Couldn't load more. Check your connection and try again.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   if (error) return <p className="p-6 text-red-400">{error}</p>;
   if (!workouts) return <p className="p-6 text-chalk-500">Loading...</p>;
@@ -39,10 +66,17 @@ export default function History() {
 
       <div className="space-y-2">
         {workouts.map((w) => (
-          <Link key={w.id} to={`/workout/${w.id}`}>
+          <Link key={w.id} to={`/workout/${w.id}`} className="block">
             <Card>
               <div className="flex items-center justify-between">
-                <p className={`font-semibold ${typeColors[w.workoutType]}`}>{w.workoutType}</p>
+                <p className={`font-semibold ${typeColors[w.workoutType]}`}>
+                  {w.workoutType}
+                  {w.isOpen && (
+                    <span className="ml-2 rounded-full bg-iron-500 px-2 py-0.5 text-xs font-medium text-graphite-950">
+                      Open
+                    </span>
+                  )}
+                </p>
                 <p className="text-sm tabular text-chalk-500">{formatDate(w.date)}</p>
               </div>
               <p className="mt-1 text-sm text-chalk-300">
@@ -58,6 +92,17 @@ export default function History() {
           </Link>
         ))}
       </div>
+
+      {moreError && (
+        <p role="alert" className="mt-3 text-sm text-red-400">
+          {moreError}
+        </p>
+      )}
+      {hasMore && (
+        <button onClick={loadMore} disabled={loadingMore} className="btn-secondary mt-4 w-full">
+          {loadingMore ? "Loading…" : "Load older workouts"}
+        </button>
+      )}
     </div>
   );
 }

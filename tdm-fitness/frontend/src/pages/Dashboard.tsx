@@ -6,7 +6,15 @@ import type { DashboardStats, NutritionDay, NutritionTrendPoint } from "../lib/t
 import { formatShortDate, todayIso } from "../lib/format";
 import GoalBars from "../components/nutrition/GoalBars";
 import Card from "../components/Card";
-import { TrendingDown, TrendingUp, Minus, Trophy } from "lucide-react";
+import WeekDots from "../components/WeekDots";
+import { useStartWorkout } from "../lib/useStartWorkout";
+import { ChevronRight, Flame, Play, Settings, TrendingDown, TrendingUp, Minus, Trophy } from "lucide-react";
+
+function restedText(daysAgo: number): string {
+  if (daysAgo === 0) return "last trained today";
+  if (daysAgo === 1) return "last trained yesterday";
+  return `last trained ${daysAgo} days ago`;
+}
 
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -14,6 +22,7 @@ export default function Dashboard() {
 
   const [today, setToday] = useState<NutritionDay | null>(null);
   const [trend, setTrend] = useState<NutritionTrendPoint[]>([]);
+  const { start, starting, error: startError } = useStartWorkout();
 
   useEffect(() => {
     api.dashboard(todayIso()).then(setStats).catch((e) => setError(e.message));
@@ -32,7 +41,11 @@ export default function Dashboard() {
     return <p className="p-6 text-chalk-500">Loading…</p>;
   }
 
-  const { weight, workouts } = stats;
+  const { weight, workouts, streak } = stats;
+  const { open, upNext } = workouts;
+  const [thisYear, thisMonth] = todayIso().split("-").map(Number);
+  // Offered in December, and in January for the year that just ended.
+  const reviewYear = thisMonth === 12 ? thisYear : thisMonth === 1 ? thisYear - 1 : null;
   const TrendIcon =
     weight.change === null ? Minus : weight.change < 0 ? TrendingDown : weight.change > 0 ? TrendingUp : Minus;
 
@@ -40,11 +53,86 @@ export default function Dashboard() {
     <div className="space-y-4 p-4 pb-24">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold text-chalk-100">Dashboard</h1>
-        <Link to="/prs" className="flex items-center gap-1.5 text-sm text-pr">
-          <Trophy size={18} />
-          PRs
-        </Link>
+        <div className="flex items-center">
+          <Link to="/prs" className="flex h-11 items-center gap-1.5 px-2 text-sm text-pr">
+            <Trophy size={18} aria-hidden="true" />
+            PRs
+          </Link>
+          <Link
+            to="/settings"
+            className="-mr-2 flex h-11 w-11 items-center justify-center text-chalk-300"
+            aria-label="Settings"
+          >
+            <Settings size={20} />
+          </Link>
+        </div>
       </div>
+
+      {/* The one thing to do next */}
+      {open ? (
+        <Link
+          to={`/workout/${open.id}`}
+          className="flex items-center justify-between rounded-xl bg-iron-500 p-4 text-graphite-950 active:bg-iron-600"
+        >
+          <span>
+            <span className="block text-lg font-semibold">Resume {open.workoutType}</span>
+            <span className="block text-sm">
+              {formatShortDate(open.date)} · {open.setsDone} set{open.setsDone === 1 ? "" : "s"} done
+            </span>
+          </span>
+          <ChevronRight size={22} aria-hidden="true" />
+        </Link>
+      ) : (
+        upNext && (
+          <Card className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs uppercase tracking-wide text-chalk-500">Up next</p>
+              <p className="text-lg font-semibold text-chalk-100">{upNext.workoutType}</p>
+              <p className="text-sm text-chalk-500">{restedText(upNext.daysAgo)}</p>
+            </div>
+            <button
+              onClick={() => start(upNext.workoutType)}
+              disabled={starting !== null}
+              className="btn-primary flex items-center gap-2 px-5"
+              aria-label={`Start ${upNext.workoutType}`}
+            >
+              <Play size={18} aria-hidden="true" />
+              {starting ? "Starting…" : "Start"}
+            </button>
+          </Card>
+        )
+      )}
+      {startError && (
+        <p role="alert" className="text-sm text-red-400">
+          {startError}
+        </p>
+      )}
+
+      <Link to="/progress" className="block">
+        <Card>
+          <div className="flex items-center justify-between gap-3">
+            <WeekDots done={streak.thisWeek} goal={streak.weeklyGoal} />
+            <span className="flex shrink-0 items-center gap-1 text-sm text-iron-400">
+              Progress
+              <ChevronRight size={16} aria-hidden="true" />
+            </span>
+          </div>
+          <p className="mt-2 flex items-center gap-1 text-sm text-chalk-300">
+            {streak.current > 0 && <Flame size={16} className="text-pr" aria-hidden="true" />}
+            {streak.thisWeek} of {streak.weeklyGoal} this week
+            {streak.current > 0 && ` · ${streak.current}-week streak`}
+          </p>
+        </Card>
+      </Link>
+
+      {reviewYear !== null && workouts.total > 0 && (
+        <Link to={`/year/${reviewYear}`} className="block">
+          <Card className="flex items-center justify-between border-pr/50">
+            <p className="font-semibold text-pr">See your {reviewYear} in review</p>
+            <ChevronRight size={18} className="text-pr" aria-hidden="true" />
+          </Card>
+        </Link>
+      )}
 
       {/* Weight overview */}
       <Card>
@@ -72,7 +160,7 @@ export default function Dashboard() {
         </div>
 
         {weight.history.length > 1 && (
-          <div className="mt-3 h-32">
+          <div className="mt-3 h-32" role="img" aria-label={`Weight trend, now ${weight.current} lb`}>
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={weight.history}>
                 <XAxis
@@ -138,7 +226,7 @@ export default function Dashboard() {
             <span><span className="text-iron-400">—</span> 7-day avg</span>
             <span><span className="text-pr">—</span> Weight trend</span>
           </div>
-          <div className="h-40">
+          <div className="h-40" role="img" aria-label="Daily calories and weight trend over 30 days">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={trend}>
                 <XAxis
@@ -210,7 +298,7 @@ export default function Dashboard() {
         )}
         <div className="space-y-2">
           {workouts.recent.map((w) => (
-            <Link key={w.id} to={`/workout/${w.id}`}>
+            <Link key={w.id} to={`/workout/${w.id}`} className="block">
               <Card className="flex items-center justify-between">
                 <div>
                   <p className="font-medium text-chalk-100">

@@ -45,10 +45,12 @@ function Invoke-Remote([string]$Script) {
     # PowerShell appends CRLF when piping to a native program; ending on a
     # comment line keeps that stray CR harmless.
     $Script = "set -e`n" + ($Script -replace "`r", "") + "`n# end"
-    # UTF-8 without a BOM - a BOM would make bash fail on the first line.
+    # Send UTF-8 without a BOM. Windows PowerShell still adds one when the
+    # console's input encoding is UTF-8, so the server strips it too: with a
+    # BOM, bash skips the "set -e" line and carries on after a failed step.
     $prev = $OutputEncoding
     $OutputEncoding = New-Object System.Text.UTF8Encoding $false
-    try { $Script | ssh -o BatchMode=yes $Server "bash -s" }
+    try { $Script | ssh -o BatchMode=yes $Server "LC_ALL=C sed '1s/^\xEF\xBB\xBF//' | bash -s" }
     finally { $OutputEncoding = $prev }
     if ($LASTEXITCODE -ne 0) { throw "Remote step failed (exit $LASTEXITCODE)." }
 }

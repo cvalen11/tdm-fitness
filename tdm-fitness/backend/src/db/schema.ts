@@ -41,6 +41,9 @@ export const workouts = pgTable("workouts", {
   workoutType: workoutTypeEnum("workout_type").notNull(),
   notes: text("notes"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  // Null = still open (started, "Finish Workout" not tapped yet), which is
+  // what lets the app offer to resume it.
+  finishedAt: timestamp("finished_at"),
 });
 
 // --- Workout <-> Exercise join table ---
@@ -149,6 +152,44 @@ export const nutritionGoals = pgTable("nutrition_goals", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+// Saved meals: a named group of foods that can be logged in one tap. Each
+// item is copied from a log entry; facts are its snapshot, used only if the
+// food itself has since been deleted.
+export const savedMeals = pgTable("saved_meals", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 100 }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const savedMealItems = pgTable("saved_meal_items", {
+  id: serial("id").primaryKey(),
+  savedMealId: integer("saved_meal_id")
+    .notNull()
+    .references(() => savedMeals.id, { onDelete: "cascade" }),
+  foodId: integer("food_id").references(() => foods.id, { onDelete: "set null" }),
+  foodName: varchar("food_name", { length: 200 }).notNull(),
+  amount: numeric("amount", { precision: 8, scale: 2 }).notNull(),
+  unit: amountUnitEnum("unit").notNull(),
+  servings: numeric("servings", { precision: 8, scale: 3 }).notNull(),
+  calories: numeric("calories", { precision: 8, scale: 2 }).notNull(),
+  protein: numeric("protein", { precision: 8, scale: 2 }).notNull(),
+  carbs: numeric("carbs", { precision: 8, scale: 2 }).notNull(),
+  fat: numeric("fat", { precision: 8, scale: 2 }).notNull(),
+  fiber: numeric("fiber", { precision: 8, scale: 2 }),
+  sugar: numeric("sugar", { precision: 8, scale: 2 }),
+});
+
+// --- App settings ---
+// Single row (id = 1). Defaults live in routes/settings.ts too, for before
+// anything has been saved.
+export const appSettings = pgTable("app_settings", {
+  id: integer("id").primaryKey(),
+  weeklyGoal: integer("weekly_goal").notNull().default(3),
+  restSeconds: integer("rest_seconds").notNull().default(120),
+  barWeight: integer("bar_weight").notNull().default(45),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 // --- Relations (used by Drizzle's relational query API) ---
 export const exercisesRelations = relations(exercises, ({ many }) => ({
   workoutExercises: many(workoutExercises),
@@ -179,6 +220,21 @@ export const setsRelations = relations(sets, ({ one }) => ({
 
 export const foodsRelations = relations(foods, ({ many }) => ({
   entries: many(foodEntries),
+}));
+
+export const savedMealsRelations = relations(savedMeals, ({ many }) => ({
+  items: many(savedMealItems),
+}));
+
+export const savedMealItemsRelations = relations(savedMealItems, ({ one }) => ({
+  savedMeal: one(savedMeals, {
+    fields: [savedMealItems.savedMealId],
+    references: [savedMeals.id],
+  }),
+  food: one(foods, {
+    fields: [savedMealItems.foodId],
+    references: [foods.id],
+  }),
 }));
 
 export const foodEntriesRelations = relations(foodEntries, ({ one }) => ({

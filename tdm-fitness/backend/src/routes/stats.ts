@@ -1,10 +1,15 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
-import { workouts, weightEntries, workoutExercises, exercises } from "../db/schema.js";
-import { desc, asc, eq } from "drizzle-orm";
-import { estimateOneRepMax, setVolume, loggedSets, startOfWeek } from "../lib/analytics.js";
+import { foodEntries, workouts, weightEntries, workoutExercises, exercises } from "../db/schema.js";
+import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { estimateOneRepMax, exerciseBest, setVolume, loggedSets, type ExerciseBest } from "../lib/analytics.js";
+import { loadSessions } from "../lib/history.js";
+import { computeMilestones, upNext, weeklyStreak, weightComparison } from "../lib/progress.js";
+import { isIsoDate, requireIntParams } from "../lib/validate.js";
+import { loadSettings } from "./settings.js";
 
 export const statsRouter = Router();
+requireIntParams(statsRouter, "id", "year");
 
 // GET /api/stats/dashboard?today=YYYY-MM-DD - the home page overview.
 // today comes from the client so "this week" and "this month" follow the
@@ -12,11 +17,7 @@ export const statsRouter = Router();
 statsRouter.get("/dashboard", async (req, res) => {
   try {
     const today = req.query.today ?? new Date().toISOString().slice(0, 10);
-    if (
-      typeof today !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(today) ||
-      Number.isNaN(Date.parse(`${today}T00:00:00Z`))
-    ) {
+    if (!isIsoDate(today)) {
       return res.status(400).json({ error: "today must be YYYY-MM-DD" });
     }
 
@@ -46,39 +47,30 @@ statsRouter.get("/dashboard", async (req, res) => {
     });
 
     // --- Workout counts ---
-    // Plain YYYY-MM-DD strings, which sort and compare chronologically.
-    const weekStart = startOfWeek(today);
-    const monthStart = `${today.slice(0, 7)}-01`;
-
-    const allWorkouts = await db
-      .select({ id: workouts.id, date: workouts.date, workoutType: workouts.workoutType })
-      .from(workouts);
-
-    const totalWorkouts = allWorkouts.length;
-    const workoutsThisWeek = allWorkouts.filter((w) => w.date >= weekStart).length;
-    const workoutsThisMonth = allWorkouts.filter((w) => w.date >= monthStart).length;
+    // Sessions only include workouts with something logged.
+    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(), loadSettings()]);
+    const month = today.slice(0, 7);
+    const streak = weeklyStreak(sessions.map((s) => s.date), weeklyGoal, today);
 
     const frequencyByType = { Push: 0, Pull: 0, Legs: 0, Upper: 0 } as Record<string, number>;
-    for (const w of allWorkouts) frequencyByType[w.workoutType]++;
+    for (const s of sessions) frequencyByType[s.workoutType]++;
 
-    const recentWorkouts = await db.query.workouts.findMany({
-      orderBy: [desc(workouts.date), desc(workouts.id)],
-      limit: 5,
-      with: { workoutExercises: { with: { exercise: true, sets: true } } },
+    const recentWorkoutsSummary = sessions
+      .slice(-5)
+      .reverse()
+      .map((s) => ({
+        id: s.id,
+        date: s.date,
+        workoutType: s.workoutType,
+        exerciseNames: s.exercises.map((e) => e.name),
+        totalVolume: s.volume,
+      }));
+
+    const open = await db.query.workouts.findFirst({
+      where: isNull(workouts.finishedAt),
+      orderBy: [desc(workouts.id)],
+      with: { workoutExercises: { with: { sets: true } } },
     });
-
-    const recentWorkoutsSummary = recentWorkouts.map((w) => ({
-      id: w.id,
-      date: w.date,
-      workoutType: w.workoutType,
-      exerciseNames: w.workoutExercises.map((we) => we.exercise.name),
-      totalVolume: w.workoutExercises.reduce(
-        (sum, we) =>
-          sum +
-          loggedSets(we.sets).reduce((s, set) => s + setVolume(Number(set.weight), set.reps), 0),
-        0
-      ),
-    }));
 
     res.json({
       weight: {
@@ -88,16 +80,175 @@ statsRouter.get("/dashboard", async (req, res) => {
         history: weightHistory,
       },
       workouts: {
-        total: totalWorkouts,
-        thisWeek: workoutsThisWeek,
-        thisMonth: workoutsThisMonth,
+        total: sessions.length,
+        thisWeek: streak.thisWeek,
+        thisMonth: sessions.filter((s) => s.date.startsWith(month)).length,
         frequencyByType,
         recent: recentWorkoutsSummary,
+        open: open
+          ? {
+              id: open.id,
+              date: open.date,
+              workoutType: open.workoutType,
+              setsDone: open.workoutExercises.reduce((n, we) => n + loggedSets(we.sets).length, 0),
+            }
+          : null,
+        upNext: upNext(sessions, today),
       },
+      streak: { ...streak, weeklyGoal },
     });
   } catch (err) {
     console.error("Failed to build dashboard stats:", err);
     res.status(500).json({ error: "Failed to build dashboard stats" });
+  }
+});
+
+// GET /api/stats/progress?today=YYYY-MM-DD - streak, milestones, and every
+// trained day for the calendar.
+statsRouter.get("/progress", async (req, res) => {
+  try {
+    const today = req.query.today ?? new Date().toISOString().slice(0, 10);
+    if (!isIsoDate(today)) return res.status(400).json({ error: "today must be YYYY-MM-DD" });
+
+    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(), loadSettings()]);
+    const totalVolume = sessions.reduce((sum, s) => sum + s.volume, 0);
+
+    res.json({
+      streak: { ...weeklyStreak(sessions.map((s) => s.date), weeklyGoal, today), weeklyGoal },
+      totals: {
+        workouts: sessions.length,
+        volume: totalVolume,
+        comparison: weightComparison(totalVolume),
+      },
+      days: sessions.map((s) => ({ id: s.id, date: s.date, workoutType: s.workoutType })),
+      milestones: computeMilestones(sessions, weeklyGoal),
+      years: [...new Set(sessions.map((s) => Number(s.date.slice(0, 4))))].reverse(),
+    });
+  } catch (err) {
+    console.error("Failed to build progress:", err);
+    res.status(500).json({ error: "Failed to build progress" });
+  }
+});
+
+// GET /api/stats/year/2026 - a year in review.
+statsRouter.get("/year/:year", async (req, res) => {
+  try {
+    const year = Number(req.params.year);
+    if (year < 1900 || year > 2999) return res.status(400).json({ error: "Invalid year" });
+    const from = `${year}-01-01`;
+    const to = `${year}-12-31`;
+
+    const [allSessions, { weeklyGoal }, weights, [food]] = await Promise.all([
+      loadSessions(),
+      loadSettings(),
+      db
+        .select({ weight: weightEntries.weight })
+        .from(weightEntries)
+        .where(and(gte(weightEntries.date, from), lte(weightEntries.date, to)))
+        .orderBy(asc(weightEntries.date), asc(weightEntries.id)),
+      db
+        .select({ days: sql<number>`count(distinct ${foodEntries.date})::int` })
+        .from(foodEntries)
+        .where(and(gte(foodEntries.date, from), lte(foodEntries.date, to))),
+    ]);
+    const sessions = allSessions.filter((s) => s.date >= from && s.date <= to);
+
+    const byMonth = Array<number>(12).fill(0);
+    const byWeekday = Array<number>(7).fill(0);
+    type Lift = { exerciseId: number; name: string; sets: number; first: number; best: ExerciseBest; sessions: number };
+    const lifts = new Map<number, Lift>();
+    for (const s of sessions) {
+      byMonth[Number(s.date.slice(5, 7)) - 1]++;
+      byWeekday[new Date(`${s.date}T00:00:00Z`).getUTCDay()]++;
+      for (const e of s.exercises) {
+        const best = exerciseBest(e.sets)!;
+        const lift = lifts.get(e.exerciseId);
+        if (!lift) {
+          lifts.set(e.exerciseId, {
+            exerciseId: e.exerciseId,
+            name: e.name,
+            sets: e.sets.length,
+            first: best.oneRepMax,
+            best,
+            sessions: 1,
+          });
+          continue;
+        }
+        lift.sets += e.sets.length;
+        lift.sessions++;
+        lift.best = {
+          weight: Math.max(lift.best.weight, best.weight),
+          oneRepMax: Math.max(lift.best.oneRepMax, best.oneRepMax),
+          bodyweightReps: Math.max(lift.best.bodyweightReps, best.bodyweightReps),
+        };
+      }
+    }
+
+    // Session-by-session records, counting history from before the year.
+    let prCount = 0;
+    const bestSoFar = new Map<number, ExerciseBest>();
+    for (const s of allSessions) {
+      if (s.date > to) break;
+      for (const e of s.exercises) {
+        const now = exerciseBest(e.sets)!;
+        const before = bestSoFar.get(e.exerciseId);
+        if (!before) {
+          bestSoFar.set(e.exerciseId, now);
+          continue;
+        }
+        const isPr =
+          now.weight > before.weight ||
+          now.oneRepMax > before.oneRepMax ||
+          (before.bodyweightReps > 0 && now.bodyweightReps > before.bodyweightReps);
+        if (isPr && s.date >= from) prCount++;
+        bestSoFar.set(e.exerciseId, {
+          weight: Math.max(before.weight, now.weight),
+          oneRepMax: Math.max(before.oneRepMax, now.oneRepMax),
+          bodyweightReps: Math.max(before.bodyweightReps, now.bodyweightReps),
+        });
+      }
+    }
+
+    const all = [...lifts.values()];
+    const volume = sessions.reduce((sum, s) => sum + s.volume, 0);
+    const favorite = [...all].sort((a, b) => b.sets - a.sets)[0];
+    const topDay = byWeekday.indexOf(Math.max(...byWeekday));
+
+    res.json({
+      year,
+      workouts: sessions.length,
+      daysTrained: new Set(sessions.map((s) => s.date)).size,
+      sets: sessions.reduce((n, s) => n + s.setCount, 0),
+      reps: sessions.reduce((n, s) => n + s.repCount, 0),
+      volume,
+      comparison: weightComparison(volume),
+      prCount,
+      byMonth,
+      // 0 = Sunday
+      topWeekday: sessions.length ? { day: topDay, workouts: byWeekday[topDay] } : null,
+      favoriteExercise: favorite ? { name: favorite.name, sets: favorite.sets } : null,
+      bestStreakWeeks: weeklyStreak(sessions.map((s) => s.date), weeklyGoal, to).best,
+      // Biggest estimated 1RMs, with the gain since that year's first session.
+      bestLifts: all
+        .filter((l) => l.best.oneRepMax > 0)
+        .sort((a, b) => b.best.oneRepMax - a.best.oneRepMax)
+        .slice(0, 5)
+        .map((l) => ({
+          exerciseId: l.exerciseId,
+          name: l.name,
+          bestWeight: l.best.weight,
+          oneRepMax: l.best.oneRepMax,
+          gain: Math.round((l.best.oneRepMax - l.first) * 10) / 10,
+        })),
+      weightChange:
+        weights.length > 1
+          ? Math.round((Number(weights.at(-1)!.weight) - Number(weights[0].weight)) * 10) / 10
+          : null,
+      foodDays: food.days,
+    });
+  } catch (err) {
+    console.error("Failed to build year in review:", err);
+    res.status(500).json({ error: "Failed to build year in review" });
   }
 });
 
@@ -175,6 +326,8 @@ statsRouter.get("/prs", async (_req, res) => {
     res.status(500).json({ error: "Failed to build PR list" });
   }
 });
+
+// GET /api/stats/exercise/:id - bests and session-by-session progression
 statsRouter.get("/exercise/:id", async (req, res) => {
   try {
     const exerciseId = Number(req.params.id);

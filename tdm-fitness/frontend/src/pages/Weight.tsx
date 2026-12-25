@@ -16,20 +16,26 @@ export default function Weight() {
   const [newNotes, setNewNotes] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   function reload() {
     api.listWeight().then(setEntries).catch((e) => setError(e.message));
     // Reuse the backend's rolling-average calculation rather than
     // duplicating that math here.
-    api.dashboard(todayIso()).then((d) => setHistory(d.weight.history));
+    api.dashboard(todayIso()).then((d) => setHistory(d.weight.history)).catch(() => {});
   }
 
   useEffect(reload, []);
 
   async function addEntry() {
     const w = Number(newWeight);
-    if (!newDate || Number.isNaN(w) || w <= 0) return;
-    await api.createWeightEntry({ date: newDate, weight: w, notes: newNotes || undefined });
+    if (!newDate || Number.isNaN(w) || w <= 0) return setActionError("Enter a date and a weight.");
+    setActionError(null);
+    try {
+      await api.createWeightEntry({ date: newDate, weight: w, notes: newNotes || undefined });
+    } catch (e) {
+      return setActionError(`Not saved: ${e instanceof Error ? e.message : "try again"}`);
+    }
     setNewWeight("");
     setNewNotes("");
     setShowAdd(false);
@@ -37,8 +43,13 @@ export default function Weight() {
   }
 
   async function deleteEntry(id: number) {
-    await api.deleteWeightEntry(id);
     setDeleteTarget(null);
+    setActionError(null);
+    try {
+      await api.deleteWeightEntry(id);
+    } catch (e) {
+      return setActionError(`Couldn't delete: ${e instanceof Error ? e.message : "try again"}`);
+    }
     reload();
   }
 
@@ -58,11 +69,18 @@ export default function Weight() {
         </button>
       </div>
 
+      {actionError && (
+        <p role="alert" className="mb-3 text-sm text-red-400">
+          {actionError}
+        </p>
+      )}
+
       {showAdd && (
         <Card className="mb-4">
           <div className="grid grid-cols-2 gap-2">
             <input
               type="date"
+              aria-label="Date"
               value={newDate}
               onChange={(e) => setNewDate(e.target.value)}
               className="rounded-lg border border-graphite-700 bg-graphite-800 p-3 text-chalk-100"
@@ -73,6 +91,7 @@ export default function Weight() {
               value={newWeight}
               onChange={(e) => setNewWeight(e.target.value)}
               placeholder="Weight (lb)"
+              aria-label="Weight in pounds"
               className="rounded-lg border border-graphite-700 bg-graphite-800 p-3 text-chalk-100 placeholder:text-chalk-500"
             />
           </div>
@@ -80,6 +99,7 @@ export default function Weight() {
             value={newNotes}
             onChange={(e) => setNewNotes(e.target.value)}
             placeholder="Notes (optional)"
+            aria-label="Notes (optional)"
             className="mt-2 w-full rounded-lg border border-graphite-700 bg-graphite-800 p-3 text-chalk-100 placeholder:text-chalk-500"
           />
           <button
@@ -93,7 +113,7 @@ export default function Weight() {
 
       {history && history.length > 1 && (
         <Card className="mb-4">
-          <div className="h-40">
+          <div className="h-40" role="img" aria-label="Weight over time">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={history}>
                 <XAxis
@@ -138,8 +158,8 @@ export default function Weight() {
             </div>
             <button
               onClick={() => setDeleteTarget(entry.id)}
-              className="text-chalk-500 active:text-red-400"
-              aria-label="Delete entry"
+              className="-m-2 flex h-11 w-11 items-center justify-center text-chalk-500 active:text-red-400"
+              aria-label={`Delete ${formatDate(entry.date)} entry`}
             >
               <Trash2 size={18} />
             </button>

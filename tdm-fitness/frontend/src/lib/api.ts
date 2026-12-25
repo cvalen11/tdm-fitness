@@ -20,6 +20,11 @@ import type {
   NutritionGoals,
   BarcodeResult,
   NutritionTrendPoint,
+  Settings,
+  WorkoutResult,
+  ProgressStats,
+  YearReview,
+  SavedMeal,
 } from "./types";
 
 class ApiError extends Error {
@@ -36,6 +41,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
     headers: { "Content-Type": "application/json" },
     ...init,
+  }).catch(() => {
+    throw new Error("Can't reach the server. Check your connection and try again.");
   });
 
   if (!res.ok) {
@@ -73,7 +80,8 @@ export const api = {
     ),
 
   // --- Workouts ---
-  listWorkouts: () => request<WorkoutSummary[]>("/workouts"),
+  listWorkouts: (offset = 0, limit = 30) =>
+    request<WorkoutSummary[]>(`/workouts?offset=${offset}&limit=${limit}`),
   getWorkout: (id: number) => request<Workout>(`/workouts/${id}`),
   createWorkout: (data: {
     date: string;
@@ -86,6 +94,10 @@ export const api = {
   updateWorkout: (id: number, data: Partial<{ date: string; workoutType: WorkoutType; notes: string }>) =>
     request<Workout>(`/workouts/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteWorkout: (id: number) => request<void>(`/workouts/${id}`, { method: "DELETE" }),
+
+  finishWorkout: (id: number) => request<Workout>(`/workouts/${id}/finish`, { method: "POST" }),
+  workoutResult: (id: number, today: string) =>
+    request<WorkoutResult>(`/workouts/${id}/summary?today=${today}`),
 
   addExerciseToWorkout: (workoutId: number, exerciseId: number) =>
     request(`/workouts/${workoutId}/exercises`, {
@@ -122,6 +134,13 @@ export const api = {
   dashboard: (today: string) => request<DashboardStats>(`/stats/dashboard?today=${today}`),
   exerciseStats: (exerciseId: number) => request<ExerciseStats>(`/stats/exercise/${exerciseId}`),
   prs: () => request<PrRecord[]>("/stats/prs"),
+  progress: (today: string) => request<ProgressStats>(`/stats/progress?today=${today}`),
+  yearReview: (year: number) => request<YearReview>(`/stats/year/${year}`),
+
+  // --- Settings ---
+  settings: () => request<Settings>("/settings"),
+  saveSettings: (data: Settings) =>
+    request<Settings>("/settings", { method: "PUT", body: JSON.stringify(data) }),
 
   // --- CSV import ---
   previewWeightCsv: (csv: string) =>
@@ -173,6 +192,22 @@ export const api = {
   nutritionDay: (date: string) => request<NutritionDay>(`/nutrition/day/${date}`),
   logFood: (data: { date: string; meal: Meal; foodId: number; amount: number; unit: AmountUnit }) =>
     request<FoodEntry>("/nutrition/entries", { method: "POST", body: JSON.stringify(data) }),
+  /** Log calories (and macros) without saving a food. */
+  quickAdd: (data: {
+    date: string;
+    meal: Meal;
+    name: string;
+    calories: number;
+    protein: number | null;
+    carbs: number | null;
+    fat: number | null;
+  }) => request<FoodEntry>("/nutrition/entries/quick", { method: "POST", body: JSON.stringify(data) }),
+  savedMeals: () => request<SavedMeal[]>("/nutrition/meals"),
+  saveMeal: (data: { name: string; date: string; meal: Meal }) =>
+    request<{ id: number; name: string }>("/nutrition/meals", { method: "POST", body: JSON.stringify(data) }),
+  logSavedMeal: (id: number, data: { date: string; meal: Meal }) =>
+    request<{ logged: number }>(`/nutrition/meals/${id}/log`, { method: "POST", body: JSON.stringify(data) }),
+  deleteSavedMeal: (id: number) => request<void>(`/nutrition/meals/${id}`, { method: "DELETE" }),
   updateEntry: (
     id: number,
     data: Partial<{ date: string; meal: Meal; amount: number; unit: AmountUnit }>

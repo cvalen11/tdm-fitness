@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, ChevronRight, Pencil, PenLine, ScanLine, Search, Star } from "lucide-react";
+import { Camera, Check, ChevronRight, Pencil, PenLine, ScanLine, Search, Star, Trash2, Zap } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
-import type { Food, FoodDraft, FoodInput, Meal, RecentFood } from "../../lib/types";
+import type { Food, FoodDraft, FoodInput, Meal, RecentFood, SavedMeal } from "../../lib/types";
 import { MEAL_LABELS, describeAmount, fmt, foodFacts, foodTitle, foodToInput } from "../../lib/nutrition";
 import { readBarcodeFromPhoto, canScanLive } from "../../lib/barcode";
 import LiveScanner from "./LiveScanner";
 import Sheet from "./Sheet";
 import FoodForm from "./FoodForm";
+import QuickAddForm from "./QuickAddForm";
+import ConfirmDialog from "../ConfirmDialog";
 import AmountDialog, { type AmountValues } from "./AmountDialog";
 
-type Tab = "recent" | "mine" | "online" | "scan";
+type Tab = "recent" | "meals" | "mine" | "online" | "scan";
 
 type FormState = {
   initial: Partial<FoodInput>;
@@ -22,7 +24,8 @@ type FormState = {
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "recent", label: "Recent" },
-  { id: "mine", label: "My Foods" },
+  { id: "meals", label: "Meals" },
+  { id: "mine", label: "Foods" },
   { id: "online", label: "Online" },
   { id: "scan", label: "Scan" },
 ];
@@ -44,6 +47,13 @@ export default function AddFoodSheet({
   const [form, setForm] = useState<FormState | null>(null);
   const [lastLogged, setLastLogged] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [quickAdd, setQuickAdd] = useState(false);
+
+  function logged(what: string) {
+    setLastLogged(what);
+    setRefreshKey((k) => k + 1);
+    onLogged();
+  }
 
   function startLog(food: Food, initial?: Partial<AmountValues>) {
     setLogging({
@@ -66,7 +76,7 @@ export default function AddFoodSheet({
   return (
     <Sheet title={`Add to ${MEAL_LABELS[meal]}`} onClose={onClose}>
       {lastLogged && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg bg-graphite-800 px-3 py-2 text-sm text-chalk-300">
+        <div role="status" className="mb-3 flex items-center gap-2 rounded-lg bg-graphite-800 px-3 py-2 text-sm text-chalk-300">
           <Check size={16} className="text-iron-400" />
           <span className="flex-1 truncate">Added {lastLogged}</span>
           <button onClick={onClose} className="font-medium text-iron-400">
@@ -80,6 +90,7 @@ export default function AddFoodSheet({
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
+            aria-pressed={tab === t.id}
             className={`flex-1 rounded-md py-2 text-sm font-medium ${
               tab === t.id ? "bg-graphite-700 text-chalk-100" : "text-chalk-500"
             }`}
@@ -90,6 +101,14 @@ export default function AddFoodSheet({
       </div>
 
       {tab === "recent" && <RecentTab key={refreshKey} onPick={startLog} />}
+      {tab === "meals" && (
+        <SavedMealsTab
+          onPick={async (m) => {
+            await api.logSavedMeal(m.id, { date, meal });
+            logged(`${m.name} to ${MEAL_LABELS[meal]}`);
+          }}
+        />
+      )}
       {tab === "mine" && (
         <MyFoodsTab
           key={refreshKey}
@@ -120,13 +139,35 @@ export default function AddFoodSheet({
         />
       )}
 
-      <button
-        onClick={() => setForm({ initial: {}, title: "New food", then: "log" })}
-        className="btn-secondary mt-6 flex w-full items-center justify-center gap-2"
-      >
-        <PenLine size={18} />
-        Manual entry
-      </button>
+      <div className="mt-6 flex gap-2">
+        <button
+          onClick={() => setForm({ initial: {}, title: "New food", then: "log" })}
+          className="btn-secondary flex flex-1 items-center justify-center gap-2"
+        >
+          <PenLine size={18} aria-hidden="true" />
+          New food
+        </button>
+        <button
+          onClick={() => setQuickAdd(true)}
+          className="btn-secondary flex flex-1 items-center justify-center gap-2"
+        >
+          <Zap size={18} aria-hidden="true" />
+          Just calories
+        </button>
+      </div>
+
+      {quickAdd && (
+        <Sheet title="Just calories" onClose={() => setQuickAdd(false)} onBack={() => setQuickAdd(false)} z="z-[45]">
+          <QuickAddForm
+            date={date}
+            meal={meal}
+            onLogged={(name) => {
+              setQuickAdd(false);
+              logged(`${name} to ${MEAL_LABELS[meal]}`);
+            }}
+          />
+        </Sheet>
+      )}
 
       {form && (
         <Sheet title={form.title} onClose={() => setForm(null)} onBack={() => setForm(null)} z="z-[45]">
@@ -160,10 +201,8 @@ export default function AddFoodSheet({
           onCancel={() => setLogging(null)}
           onSubmit={async (v) => {
             await api.logFood({ date, foodId: logging.food.id, ...v });
-            setLastLogged(`${logging.food.name} to ${MEAL_LABELS[v.meal]}`);
             setLogging(null);
-            setRefreshKey((k) => k + 1);
-            onLogged();
+            logged(`${logging.food.name} to ${MEAL_LABELS[v.meal]}`);
           }}
           extra={
             <button
@@ -234,7 +273,7 @@ function RecentTab({ onPick }: { onPick: (f: Food, initial?: Partial<AmountValue
   if (recent.length === 0 && favorites.length === 0) {
     return (
       <p className="text-sm text-chalk-500">
-        Nothing here yet. Foods you log show up here for one-tap re-logging - scan, search, or use manual entry to
+        Nothing here yet. Foods you log show up here for one-tap re-logging - scan, search, or enter a new food to
         add your first.
       </p>
     );
@@ -276,6 +315,84 @@ function RecentTab({ onPick }: { onPick: (f: Food, initial?: Partial<AmountValue
   );
 }
 
+/** Saved meals: tap to log every item at once. */
+function SavedMealsTab({ onPick }: { onPick: (m: SavedMeal) => Promise<void> }) {
+  const [meals, setMeals] = useState<SavedMeal[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [toDelete, setToDelete] = useState<SavedMeal | null>(null);
+
+  function reload() {
+    api.savedMeals().then(setMeals).catch((e) => setError(e.message));
+  }
+  useEffect(reload, []);
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-red-400">
+          {error}
+        </p>
+      )}
+      {!meals && !error && <p className="text-sm text-chalk-500">Loading…</p>}
+      {meals?.length === 0 && (
+        <p className="text-sm text-chalk-500">
+          No saved meals yet. Log a meal, then tap its bookmark on the Food page to save it for one-tap logging.
+        </p>
+      )}
+      <div className="space-y-1.5">
+        {meals?.map((m) => (
+          <div key={m.id} className="flex items-center rounded-lg border border-graphite-700 bg-graphite-900">
+            <button
+              onClick={() => run(() => onPick(m))}
+              disabled={busy}
+              className="min-w-0 flex-1 px-3 py-2.5 text-left disabled:opacity-50"
+            >
+              <span className="block truncate text-chalk-100">{m.name}</span>
+              <span className="block truncate text-xs text-chalk-500">
+                {fmt(m.totals.calories)} kcal · {m.itemNames.join(", ")}
+              </span>
+            </button>
+            <button
+              onClick={() => setToDelete(m)}
+              className="flex h-11 w-11 shrink-0 items-center justify-center text-chalk-500"
+              aria-label={`Delete saved meal ${m.name}`}
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={toDelete !== null}
+        title={`Delete "${toDelete?.name}"?`}
+        message="It's removed from your saved meals. Days you already logged it on keep their entries."
+        onConfirm={() => {
+          const id = toDelete!.id;
+          setToDelete(null);
+          run(async () => {
+            await api.deleteSavedMeal(id);
+            reload();
+          });
+        }}
+        onCancel={() => setToDelete(null)}
+      />
+    </div>
+  );
+}
+
 function MyFoodsTab({ onPick, onEdit }: { onPick: (f: Food) => void; onEdit: (f: Food) => void }) {
   const [q, setQ] = useState("");
   const [foods, setFoods] = useState<Food[] | null>(null);
@@ -291,7 +408,7 @@ function MyFoodsTab({ onPick, onEdit }: { onPick: (f: Food) => void; onEdit: (f:
     <div>
       <div className="relative mb-3">
         <Search size={16} className="absolute left-3 top-3.5 text-chalk-500" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your foods" className="field pl-9" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your foods" aria-label="Search your foods" className="field pl-9" />
       </div>
       {foods === null ? (
         <p className="text-sm text-chalk-500">Loading…</p>
@@ -348,6 +465,7 @@ function OnlineTab({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="e.g. chobani greek yogurt"
+          aria-label="Search online for a food"
           className="field flex-1"
           enterKeyHint="search"
         />
@@ -522,6 +640,7 @@ function ScanTab({
           onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
           inputMode="numeric"
           placeholder="Or type the barcode number"
+          aria-label="Barcode number"
           className="field flex-1 tabular"
         />
         <button type="submit" disabled={busy || !code} className="btn-primary px-4">
