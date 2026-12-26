@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import "dotenv/config";
 import { exercisesRouter } from "./routes/exercises.js";
 import { workoutsRouter } from "./routes/workouts.js";
+import { cardioRouter } from "./routes/cardio.js";
 import { weightRouter } from "./routes/weight.js";
 import { statsRouter } from "./routes/stats.js";
 import { csvImportRouter } from "./routes/csvImport.js";
@@ -28,6 +29,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api/exercises", exercisesRouter);
 app.use("/api/workouts", workoutsRouter);
+app.use("/api/cardio", cardioRouter);
 app.use("/api/weight", weightRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/import", csvImportRouter);

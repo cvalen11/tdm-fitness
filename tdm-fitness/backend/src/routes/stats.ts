@@ -3,9 +3,12 @@ import { db } from "../db/client.js";
 import { foodEntries, workouts, weightEntries, workoutExercises, exercises } from "../db/schema.js";
 import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { estimateOneRepMax, exerciseBest, setVolume, loggedSets, type ExerciseBest } from "../lib/analytics.js";
+import { cardioMetrics, isActivity, ACTIVITIES } from "../lib/cardio.js";
 import { loadSessions } from "../lib/history.js";
+import { liftSeries, summarizeSeries } from "../lib/progressions.js";
 import { computeMilestones, upNext, weeklyStreak, weightComparison } from "../lib/progress.js";
 import { isIsoDate, requireIntParams } from "../lib/validate.js";
+import { loadCardio } from "./cardio.js";
 import { loadSettings } from "./settings.js";
 
 export const statsRouter = Router();
@@ -324,6 +327,79 @@ statsRouter.get("/prs", async (_req, res) => {
   } catch (err) {
     console.error("Failed to build PR list:", err);
     res.status(500).json({ error: "Failed to build PR list" });
+  }
+});
+
+// GET /api/stats/progressions?today=YYYY-MM-DD - one line per exercise and
+// cardio activity ever logged: first vs latest, and how it's going.
+statsRouter.get("/progressions", async (req, res) => {
+  try {
+    const today = req.query.today ?? new Date().toISOString().slice(0, 10);
+    if (!isIsoDate(today)) return res.status(400).json({ error: "today must be YYYY-MM-DD" });
+
+    const [sessions, library, cardio] = await Promise.all([
+      loadSessions(),
+      db.select({ id: exercises.id, name: exercises.name, workoutType: exercises.workoutType }).from(exercises),
+      loadCardio(),
+    ]);
+
+    const lifts = library.flatMap((e) => {
+      const series = liftSeries(sessions, e.id);
+      if (!series) return [];
+      const { points, ...metric } = series;
+      return [
+        {
+          id: `lift-${e.id}`,
+          exerciseId: e.id,
+          activity: null,
+          name: e.name,
+          group: e.workoutType as string,
+          metric,
+          ...summarizeSeries(points, false, points.at(-1)!.date, today),
+        },
+      ];
+    });
+
+    const cardioItems = Object.entries(ACTIVITIES).flatMap(([activity, { name }]) => {
+      const done = cardio.filter((s) => s.activity === activity);
+      if (done.length === 0) return [];
+      const { points, ...metric } = cardioMetrics(activity as keyof typeof ACTIVITIES, done)[0];
+      return [
+        {
+          id: `cardio-${activity}`,
+          exerciseId: null,
+          activity,
+          name,
+          group: "Cardio",
+          metric,
+          ...summarizeSeries(points, metric.lowerIsBetter, done.at(-1)!.date, today),
+        },
+      ];
+    });
+
+    res.json([...lifts, ...cardioItems]);
+  } catch (err) {
+    console.error("Failed to build progressions:", err);
+    res.status(500).json({ error: "Failed to build progressions" });
+  }
+});
+
+// GET /api/stats/cardio/:activity - every way to chart one activity, plus
+// its sessions (oldest first).
+statsRouter.get("/cardio/:activity", async (req, res) => {
+  try {
+    const { activity } = req.params;
+    if (!isActivity(activity)) return res.status(404).json({ error: "Activity not found" });
+    const sessions = (await loadCardio()).filter((s) => s.activity === activity);
+    res.json({
+      activity,
+      name: ACTIVITIES[activity].name,
+      metrics: sessions.length > 0 ? cardioMetrics(activity, sessions) : [],
+      sessions,
+    });
+  } catch (err) {
+    console.error("Failed to build cardio stats:", err);
+    res.status(500).json({ error: "Failed to build cardio stats" });
   }
 });
 

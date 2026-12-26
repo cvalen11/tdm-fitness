@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { ChevronRight, Library } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { ChevronRight, HeartPulse, Library } from "lucide-react";
 import { api } from "../lib/api";
 import { formatShortDate, todayIso } from "../lib/format";
 import { useStartWorkout } from "../lib/useStartWorkout";
-import type { DashboardStats, WorkoutType } from "../lib/types";
+import type { CardioSession, DashboardStats, WorkoutType } from "../lib/types";
+import CardioSheet from "../components/CardioSheet";
+import PastWorkouts from "../components/PastWorkouts";
 
 const types: { type: WorkoutType; blurb: string }[] = [
   { type: "Push", blurb: "Chest, shoulders, triceps" },
@@ -16,16 +18,38 @@ const types: { type: WorkoutType; blurb: string }[] = [
 export default function StartWorkout() {
   const { start, starting, error } = useStartWorkout();
   const [info, setInfo] = useState<DashboardStats["workouts"] | null>(null);
+  const [cardio, setCardio] = useState<CardioSession[] | null>(null);
+  const [cardioError, setCardioError] = useState<string | null>(null);
+  // "new" = logging one, a session = editing it.
+  const [cardioSheet, setCardioSheet] = useState<CardioSession | "new" | null>(null);
+  const { hash } = useLocation();
+  const past = useRef<HTMLElement>(null);
+
+  // "See all" on Home links straight to the past workouts.
+  useEffect(() => {
+    if (hash === "#past") past.current?.scrollIntoView();
+  }, [hash]);
 
   useEffect(() => {
     // Only adds hints; starting a workout works without it.
     api.dashboard(todayIso()).then((d) => setInfo(d.workouts)).catch(() => {});
   }, []);
 
+  function loadCardio() {
+    api
+      .listCardio()
+      .then((list) => {
+        setCardio(list);
+        setCardioError(null);
+      })
+      .catch((e) => setCardioError(e.message));
+  }
+  useEffect(loadCardio, []);
+
   const open = info?.open;
 
   return (
-    <div className="flex min-h-[calc(100vh-64px)] flex-col justify-center p-4 pb-24">
+    <div className="p-4 pb-24">
       {open && (
         <Link
           to={`/workout/${open.id}`}
@@ -52,13 +76,13 @@ export default function StartWorkout() {
         </p>
       )}
 
-      <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
         {types.map(({ type, blurb }) => (
           <button
             key={type}
             onClick={() => start(type)}
             disabled={starting !== null}
-            className="flex w-full items-center justify-between rounded-xl border border-graphite-700 bg-graphite-900 p-5 text-left active:bg-graphite-800 disabled:opacity-50"
+            className="flex flex-col items-start gap-2 rounded-xl border border-graphite-700 bg-graphite-900 p-4 text-left active:bg-graphite-800 disabled:opacity-50"
           >
             <span>
               <span className="block text-xl font-semibold text-chalk-100">
@@ -73,13 +97,42 @@ export default function StartWorkout() {
         ))}
       </div>
 
+      <button
+        onClick={() => setCardioSheet("new")}
+        className="mt-3 flex w-full items-center gap-3 rounded-xl border border-graphite-700 bg-graphite-900 p-4 text-left active:bg-graphite-800"
+      >
+        <HeartPulse size={24} className="shrink-0 text-iron-400" aria-hidden="true" />
+        <span>
+          <span className="block text-lg font-semibold text-chalk-100">Log cardio</span>
+          <span className="block text-sm text-chalk-500">Optional. Doesn't change what's up next.</span>
+        </span>
+      </button>
+
       <Link
         to="/exercises"
-        className="mt-6 flex h-11 items-center justify-center gap-2 text-sm text-iron-400"
+        className="mt-4 flex h-11 items-center justify-center gap-2 text-sm text-iron-400"
       >
         <Library size={18} aria-hidden="true" />
         Exercise library
       </Link>
+
+      {/* min-h lets "See all" scroll here before the list has loaded. */}
+      <section ref={past} id="past" className="mt-6 min-h-screen scroll-mt-4">
+        <h2 className="mb-3 text-lg font-semibold text-chalk-100">Past workouts</h2>
+        <PastWorkouts cardio={cardio} cardioError={cardioError} onOpenCardio={setCardioSheet} />
+      </section>
+
+      {cardioSheet && (
+        <CardioSheet
+          session={cardioSheet === "new" ? undefined : cardioSheet}
+          past={cardio ?? []}
+          onClose={() => setCardioSheet(null)}
+          onSaved={() => {
+            setCardioSheet(null);
+            loadCardio();
+          }}
+        />
+      )}
     </div>
   );
 }

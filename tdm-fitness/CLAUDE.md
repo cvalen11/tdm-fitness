@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-TDM Fitness is a single-user, self-hosted workout, body-weight, food and peptide dose tracker. The stack is an Express + Drizzle (Postgres) backend in `backend/` and a React + Vite + Tailwind SPA in `frontend/`. It is deployed as one Docker container plus Postgres, on a low-resource home server (4GB RAM, Celeron), so the resource limits in `docker-compose.yml` are deliberate. The UI is mobile-first (bottom nav, used from a phone on home wifi).
+TDM Fitness is a single-user, self-hosted workout, cardio, body-weight, food and peptide dose tracker. The stack is an Express + Drizzle (Postgres) backend in `backend/` and a React + Vite + Tailwind SPA in `frontend/`. It is deployed as one Docker container plus Postgres, on a low-resource home server (4GB RAM, Celeron), so the resource limits in `docker-compose.yml` are deliberate. The UI is mobile-first (bottom nav, used from a phone on home wifi).
 
 ## Commands
 
@@ -48,7 +48,14 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - The backend is ESM (`"type": "module"`, `NodeNext`), so relative imports must use the `.js` extension.
 - `seed.ts` imports `dotenv/config` before `client.js`, because `client.ts` reads `DATABASE_URL` when the module loads.
 
-**API** (`backend/src/index.ts` mounts the routers under `/api`): `exercises`, `workouts` (also nested routes for workout-exercises and sets), `weight`, `stats` (dashboard, progress, year in review, PRs, per-exercise history), `settings`, `nutrition`, `peptides`, and `import`. `GET /workouts/:id/summary` builds the finish page. There is no CORS: the app and API share an origin, and Vite proxies in dev. Validation is done by hand inside each route with the helpers in `lib/validate.ts`; errors are returned as `{ error: string }`, which `frontend/src/lib/api.ts` turns into an `ApiError`.
+**API** (`backend/src/index.ts` mounts the routers under `/api`): `exercises`, `workouts` (also nested routes for workout-exercises and sets), `weight`, `stats` (dashboard, progress, progressions, per-activity cardio, year in review, PRs, per-exercise history), `cardio`, `settings`, `nutrition`, `peptides`, and `import`. `GET /workouts/:id/summary` builds the finish page. There is no CORS: the app and API share an origin, and Vite proxies in dev. Validation is done by hand inside each route with the helpers in `lib/validate.ts`; errors are returned as `{ error: string }`, which `frontend/src/lib/api.ts` turns into an `ApiError`.
+
+**Cardio** (`routes/cardio.ts` at `/api/cardio`, `lib/cardio.ts`; frontend `lib/cardio.ts`, `components/CardioSheet.tsx`, `CardioCard.tsx`): optional one-row sessions in `cardio_sessions`, logged from the Workout page and listed among past workouts. They are deliberately not workouts or sessions, so they never touch "up next", the weekly goal, streaks, milestones or workout counts.
+- Only the time is required. Which details an activity has is set by `ACTIVITIES` in the backend's `lib/cardio.ts` (others are dropped on save); the frontend's `ACTIVITIES` holds the matching form labels, so add a new activity in both, plus the `Activity` type.
+- `distance` is in miles, except meters for rowing and yards per sprint for sprints.
+- Each activity lists its metrics best-first; the first with data is its headline. Sprint times are only compared at the same distance and elliptical speed at the same resistance (the most common one).
+
+**Progressions** (`GET /api/stats/progressions`, `lib/progressions.ts`; frontend `pages/Progressions.tsx`, `pages/CardioDetail.tsx`, `components/ProgressPanel.tsx`): first vs latest for every lift and cardio activity ever logged. Lifts use estimated 1RM, or reps when only ever done with bodyweight. The climbing/steady/stalled/paused rules are in `summarizeSeries()` and explained at the bottom of the page; keep the two in step. `ProgressPanel` (chart with records) is shared by the exercise and cardio pages. The `/progress` page is a different thing: "Streaks & milestones".
 
 **CSV import** (`routes/csvImport.ts`) is two-phase for both weight and workouts: `POST /preview` validates rows and flags likely duplicates without writing, then `POST /commit` writes. Workout CSV columns are `date, workout_type, exercise, set_number, weight, reps, notes`. Exercise names must already exist in the library (matched case-insensitively). Rows are grouped by date + type into workouts, then by exercise.
 
@@ -74,4 +81,4 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - Units left = water × 100 − logged doses − `untracked_units`. The last one absorbs a manual correction of "units left" (already used before tracking, spilled) and can be negative.
 - Schedules (`planDoses()`) are computed on read: "every N days" counts from the last dose taken, chosen weekdays are fixed. Nothing before `start_date` is due or missed, so changing a schedule moves `start_date` to today.
 - `/peptides` and `/peptides/calendar` take `today` from the client, like the other date-based routes.
-- The exercise Library has no tab; it's linked from the Workout page.
+- The exercise Library has no tab; it's linked from the Workout page, which also lists past workouts (`components/PastWorkouts.tsx`; `/history` redirects there).

@@ -1,11 +1,12 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import BottomNav from "./components/BottomNav";
 import Dashboard from "./pages/Dashboard";
 import StartWorkout from "./pages/StartWorkout";
 import WorkoutView from "./pages/WorkoutView";
-import History from "./pages/History";
 import ExerciseLibrary from "./pages/ExerciseLibrary";
 import ExerciseDetail from "./pages/ExerciseDetail";
+import CardioDetail from "./pages/CardioDetail";
+import Progressions from "./pages/Progressions";
 import PRs from "./pages/PRs";
 import Weight from "./pages/Weight";
 import Import from "./pages/Import";
@@ -32,9 +33,11 @@ export default function App() {
             <Route path="/progress" element={<Progress />} />
             <Route path="/year/:year" element={<YearReview />} />
             <Route path="/settings" element={<Settings />} />
-            <Route path="/history" element={<History />} />
+            <Route path="/history" element={<Navigate to="/workout/start#past" replace />} />
             <Route path="/exercises" element={<ExerciseLibrary />} />
             <Route path="/exercises/:id" element={<ExerciseDetail />} />
+            <Route path="/progressions" element={<Progressions />} />
+            <Route path="/progressions/cardio/:activity" element={<CardioDetail />} />
             <Route path="/prs" element={<PRs />} />
             <Route path="/weight" element={<Weight />} />
             <Route path="/import" element={<Import />} />

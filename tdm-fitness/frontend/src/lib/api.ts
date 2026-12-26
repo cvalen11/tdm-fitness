@@ -31,6 +31,11 @@ import type {
   VialInput,
   PeptideCalendar,
   PeptideDoseInput,
+  Activity,
+  CardioInput,
+  CardioSession,
+  CardioStats,
+  Progression,
 } from "./types";
 
 class ApiError extends Error {
@@ -127,6 +132,15 @@ export const api = {
     request(`/workouts/sets/${setId}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteSet: (setId: number) => request<void>(`/workouts/sets/${setId}`, { method: "DELETE" }),
 
+  // --- Cardio ---
+  /** Every session, newest first. */
+  listCardio: () => request<CardioSession[]>("/cardio"),
+  logCardio: (data: CardioInput) =>
+    request<CardioSession>("/cardio", { method: "POST", body: JSON.stringify(data) }),
+  updateCardio: (id: number, data: CardioInput) =>
+    request<CardioSession>(`/cardio/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteCardio: (id: number) => request<void>(`/cardio/${id}`, { method: "DELETE" }),
+
   // --- Weight ---
   listWeight: () => request<WeightEntry[]>("/weight"),
   createWeightEntry: (data: { date: string; weight: number; notes?: string }) =>
@@ -139,6 +153,8 @@ export const api = {
   /** today = the phone's local date, which decides "this week" and "this month" */
   dashboard: (today: string) => request<DashboardStats>(`/stats/dashboard?today=${today}`),
   exerciseStats: (exerciseId: number) => request<ExerciseStats>(`/stats/exercise/${exerciseId}`),
+  progressions: (today: string) => request<Progression[]>(`/stats/progressions?today=${today}`),
+  cardioStats: (activity: Activity) => request<CardioStats>(`/stats/cardio/${activity}`),
   prs: () => request<PrRecord[]>("/stats/prs"),
   progress: (today: string) => request<ProgressStats>(`/stats/progress?today=${today}`),
   yearReview: (year: number) => request<YearReview>(`/stats/year/${year}`),

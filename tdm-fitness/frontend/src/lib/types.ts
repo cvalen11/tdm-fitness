@@ -192,6 +192,82 @@ export type ExerciseStats = {
   }[];
 };
 
+// --- Cardio and progressions ---
+export type Activity =
+  | "sprints"
+  | "jogging"
+  | "stairmaster"
+  | "elliptical"
+  | "bike"
+  | "rowing"
+  | "incline_walk";
+
+/** What a cardio session records besides its time. Which ones depends on the activity. */
+export type CardioDetails = {
+  /** Miles, except meters for rowing and yards per sprint for sprints. */
+  distance: number | null;
+  level: number | null;
+  floors: number | null;
+  speed: number | null;
+  incline: number | null;
+  rounds: number | null;
+  workSeconds: number | null;
+  restSeconds: number | null;
+  bestSeconds: number | null;
+};
+
+export type CardioInput = CardioDetails & {
+  date: string;
+  activity: Activity;
+  durationSeconds: number;
+  /** 1 = easy … 4 = all out */
+  effort: number | null;
+  heartRate: number | null;
+  calories: number | null;
+  notes: string | null;
+};
+export type CardioSession = CardioInput & { id: number };
+
+export type MetricInfo = {
+  key: string;
+  label: string;
+  unit: string;
+  /** time = seconds, shown as m:ss */
+  format: "time" | "number";
+  lowerIsBetter: boolean;
+};
+/** Points are oldest first. detail = e.g. the set behind an estimated max. */
+export type MetricSeries = MetricInfo & {
+  points: { id: number; date: string; value: number; detail?: string }[];
+};
+
+export type CardioStats = {
+  activity: Activity;
+  name: string;
+  metrics: MetricSeries[];
+  /** Oldest first. */
+  sessions: CardioSession[];
+};
+
+/** One exercise or cardio activity: exactly one of exerciseId/activity is set. */
+export type Progression = {
+  id: string;
+  exerciseId: number | null;
+  activity: Activity | null;
+  name: string;
+  group: ExerciseType | "Cardio";
+  metric: MetricInfo;
+  first: number;
+  latest: number;
+  best: number;
+  /** Positive = better. Null after a single session. */
+  percent: number | null;
+  status: "new" | "paused" | "climbing" | "steady" | "stalled";
+  weeksSinceBest: number;
+  lastDone: string;
+  values: number[];
+};
+
 export type PrRecord = {
   exercise: { id: number; name: string; workoutType: WorkoutType };
   bestWeight: number;

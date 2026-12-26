@@ -77,6 +77,41 @@ export const sets = pgTable("sets", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// --- Cardio ---
+// Optional extra sessions, separate from workouts so they never affect
+// "up next", the weekly goal or streaks. Which columns apply depends on the
+// activity (see lib/cardio.ts); the rest stay null. Only the time is required.
+export const cardioSessions = pgTable(
+  "cardio_sessions",
+  {
+    id: serial("id").primaryKey(),
+    date: date("date").notNull(),
+    activity: varchar("activity", { length: 30 }).notNull(),
+    durationSeconds: integer("duration_seconds").notNull(),
+    // Miles, except meters for rowing and yards per sprint for sprints.
+    distance: numeric("distance", { precision: 8, scale: 2 }),
+    // Machine level or resistance.
+    level: numeric("level", { precision: 4, scale: 1 }),
+    floors: integer("floors"),
+    // mph and percent, as shown on a treadmill.
+    speed: numeric("speed", { precision: 4, scale: 1 }),
+    incline: numeric("incline", { precision: 4, scale: 1 }),
+    rounds: integer("rounds"),
+    workSeconds: integer("work_seconds"),
+    restSeconds: integer("rest_seconds"),
+    bestSeconds: numeric("best_seconds", { precision: 6, scale: 2 }),
+    // 1 = easy, 2 = moderate, 3 = hard, 4 = all out.
+    effort: integer("effort"),
+    heartRate: integer("heart_rate"),
+    calories: integer("calories"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    dateIdx: index("cardio_sessions_date_idx").on(t.date),
+  })
+);
+
 // --- Weight tracking ---
 // Independent of workouts - body weight is logged on its own timeline.
 export const weightEntries = pgTable("weight_entries", {

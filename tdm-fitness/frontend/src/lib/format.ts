@@ -32,3 +32,18 @@ export function formatWeight(value: string | number): string {
   const n = num(value);
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
+
+/** 65 -> "1:05", 3725 -> "1:02:05" */
+export function formatSeconds(seconds: number): string {
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+/** A progress value without its unit, with fewer decimals the bigger it is. */
+export function formatMetric(value: number, format: "time" | "number"): string {
+  if (format === "time") return formatSeconds(value);
+  return value.toLocaleString(undefined, { maximumFractionDigits: value >= 100 ? 0 : value >= 20 ? 1 : 2 });
+}

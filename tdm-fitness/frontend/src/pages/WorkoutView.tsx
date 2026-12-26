@@ -133,7 +133,7 @@ export default function WorkoutView() {
     try {
       await api.deleteWorkout(workoutId);
       if (isOpen) changeRest(null);
-      navigate(confirmDiscard ? "/" : "/history", { replace: true });
+      navigate(confirmDiscard ? "/" : "/workout/start#past", { replace: true });
     } catch {
       setConfirmDeleteWorkout(false);
       setConfirmDiscard(false);

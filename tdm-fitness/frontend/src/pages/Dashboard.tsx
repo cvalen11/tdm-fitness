@@ -113,7 +113,7 @@ export default function Dashboard() {
           <div className="flex items-center justify-between gap-3">
             <WeekDots done={streak.thisWeek} goal={streak.weeklyGoal} />
             <span className="flex shrink-0 items-center gap-1 text-sm text-iron-400">
-              Progress
+              Streaks & milestones
               <ChevronRight size={16} aria-hidden="true" />
             </span>
           </div>
@@ -289,7 +289,7 @@ export default function Dashboard() {
       <div>
         <div className="mb-2 flex items-center justify-between">
           <p className="text-xs uppercase tracking-wide text-chalk-500">Recent workouts</p>
-          <Link to="/history" className="text-xs text-iron-400">
+          <Link to="/workout/start#past" className="text-xs text-iron-400">
             See all
           </Link>
         </div>

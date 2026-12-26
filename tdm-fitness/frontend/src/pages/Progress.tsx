@@ -27,7 +27,7 @@ export default function Progress() {
     <div className="space-y-4 p-4 pb-24">
       <div>
         <BackButton />
-        <h1 className="text-xl font-bold text-chalk-100">Progress</h1>
+        <h1 className="text-xl font-bold text-chalk-100">Streaks & milestones</h1>
       </div>
 
       <Card>

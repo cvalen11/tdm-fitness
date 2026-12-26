@@ -1,12 +1,12 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Dumbbell, History, Scale, Syringe, Apple } from "lucide-react";
+import { LayoutDashboard, Dumbbell, Scale, Syringe, Apple, TrendingUp } from "lucide-react";
 import { getLeaveGuard } from "../lib/leaveGuard";
 
 const links = [
   { to: "/", label: "Home", icon: LayoutDashboard, end: true },
   { to: "/workout/start", label: "Workout", icon: Dumbbell },
+  { to: "/progressions", label: "Progressions", icon: TrendingUp },
   { to: "/food", label: "Food", icon: Apple },
-  { to: "/history", label: "History", icon: History },
   { to: "/weight", label: "Weight", icon: Scale },
   { to: "/peptides", label: "Peptides", icon: Syringe },
 ];
@@ -32,7 +32,7 @@ export default function BottomNav() {
             end={end}
             onClick={(e) => onNavigate(e, to)}
             className={({ isActive }) =>
-              `flex flex-1 flex-col items-center gap-1 py-2.5 text-xs transition-colors ${
+              `flex flex-auto flex-col items-center gap-1 py-2.5 text-xs transition-colors ${
                 isActive ? "text-iron-400" : "text-chalk-500"
               }`
             }
