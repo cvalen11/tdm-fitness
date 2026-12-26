@@ -313,6 +313,23 @@ export type BarcodeResult =
   | { found: "local"; food: Food }
   | { found: "online"; draft: FoodDraft };
 
+/** Numbers a photo can't pin down: the likely value and what it could be. */
+export type NutrientRange = { low: number; likely: number; high: number };
+
+export type EstimatedItem = {
+  name: string;
+  portion: string;
+  /** Likely weight; the ranges below are for this many grams. */
+  grams: number;
+  calories: NutrientRange;
+  protein: NutrientRange;
+  carbs: NutrientRange;
+  fat: NutrientRange;
+};
+
+/** Gemini's estimate of a plate. No items = no food in the photo. */
+export type MealEstimate = { items: EstimatedItem[]; notes: string };
+
 export type NutritionTrendPoint = {
   date: string;
   calories: number | null;

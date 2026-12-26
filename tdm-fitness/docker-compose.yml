@@ -45,6 +45,9 @@ services:
     environment:
       PORT: "4000"
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Free Gemini key for estimating meals from a photo. Optional: without
+      # it that one feature says it isn't set up, and the rest works.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       # Node's default heap sizing assumes way more RAM than this box
       # has; cap it well under the container memory limit below so a
       # traffic spike triggers a clean GC pause instead of an OOM kill.

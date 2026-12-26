@@ -25,6 +25,7 @@ import type {
   ProgressStats,
   YearReview,
   SavedMeal,
+  MealEstimate,
   Peptide,
   PeptideInput,
   VialInput,
@@ -233,6 +234,14 @@ export const api = {
     carbs: number | null;
     fat: number | null;
   }) => request<FoodEntry>("/nutrition/entries/quick", { method: "POST", body: JSON.stringify(data) }),
+  /** image = a base64 JPEG, without the data URL prefix. */
+  estimateMeal: (data: { image: string; note: string }) =>
+    request<MealEstimate>("/nutrition/photo", { method: "POST", body: JSON.stringify(data) }),
+  logEstimatedMeal: (data: {
+    date: string;
+    meal: Meal;
+    items: { name: string; grams: number; calories: number; protein: number; carbs: number; fat: number }[];
+  }) => request<{ logged: number }>("/nutrition/entries/estimated", { method: "POST", body: JSON.stringify(data) }),
   savedMeals: () => request<SavedMeal[]>("/nutrition/meals"),
   saveMeal: (data: { name: string; date: string; meal: Meal }) =>
     request<{ id: number; name: string }>("/nutrition/meals", { method: "POST", body: JSON.stringify(data) }),

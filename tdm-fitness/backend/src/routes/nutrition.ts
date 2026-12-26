@@ -17,6 +17,7 @@ import {
 import { addDays } from "../lib/analytics.js";
 import { isIsoDate, requireIntParams } from "../lib/validate.js";
 import { lookupBarcode, searchProducts, OffUnavailableError } from "../lib/openFoodFacts.js";
+import { estimateMeal, MealPhotoError } from "../lib/mealPhoto.js";
 
 export const nutritionRouter = Router();
 requireIntParams(nutritionRouter, "id");
@@ -34,6 +35,7 @@ function fail(message: string): never {
 function handleError(res: Response, err: unknown, what: string) {
   if (err instanceof ValidationError) return res.status(400).json({ error: err.message });
   if (err instanceof OffUnavailableError) return res.status(503).json({ error: err.message });
+  if (err instanceof MealPhotoError) return res.status(err.status).json({ error: err.message });
   console.error(`Failed to ${what}:`, err);
   res.status(500).json({ error: `Failed to ${what}` });
 }
@@ -422,6 +424,70 @@ nutritionRouter.post("/entries/quick", async (req, res) => {
     res.status(201).json(created);
   } catch (err) {
     handleError(res, err, "quick add");
+  }
+});
+
+// --- Photo estimates (Google Gemini, free tier) ---
+
+// POST /api/nutrition/photo { image, note? } - estimate the food on a plate.
+// image is a base64 JPEG (the app downsizes photos first). Nothing is saved.
+nutritionRouter.post("/photo", async (req, res) => {
+  try {
+    const { image, note } = req.body ?? {};
+    // Every JPEG starts with the bytes FF D8 FF, which is "/9j/" in base64.
+    if (typeof image !== "string" || !image.startsWith("/9j/") || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+      fail("image must be a base64 JPEG");
+    }
+    res.json(await estimateMeal(image, optionalText(note, "note", 500)));
+  } catch (err) {
+    handleError(res, err, "estimate meal");
+  }
+});
+
+// POST /api/nutrition/entries/estimated { date, meal, items: [{ name, grams,
+// calories, protein, carbs, fat }] } - log the reviewed items of an estimate.
+// They're logged by weight, so correcting the grams later rescales them.
+nutritionRouter.post("/entries/estimated", async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const date = parseDate(body.date);
+    const meal = parseMeal(body.meal);
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
+      fail("items must be a list of 1 to 50 foods");
+    }
+    const rows = (body.items as unknown[]).map((raw) => {
+      const item = (raw ?? {}) as Record<string, unknown>;
+      const value = (key: string) => {
+        const n = requiredNumber(item[key], key);
+        if (n > 99_999) fail(`${key} is too large`);
+        return n;
+      };
+      const name = optionalText(item.name, "name", 200);
+      if (!name) fail("name is required");
+      const grams = round(value("grams"), 2);
+      if (grams <= 0) fail("grams must be more than 0");
+      return {
+        date,
+        meal,
+        foodId: null,
+        foodName: name,
+        amount: String(grams),
+        unit: "g" as const,
+        servings: "1",
+        ...factsToRow({
+          calories: value("calories"),
+          protein: value("protein"),
+          carbs: value("carbs"),
+          fat: value("fat"),
+          fiber: null,
+          sugar: null,
+        }),
+      };
+    });
+    const created = await db.insert(foodEntries).values(rows).returning({ id: foodEntries.id });
+    res.status(201).json({ logged: created.length });
+  } catch (err) {
+    handleError(res, err, "log estimated meal");
   }
 });
 

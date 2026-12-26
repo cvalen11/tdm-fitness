@@ -15,7 +15,7 @@
   6. Waits for the container's health check and prints the logs if it fails.
 
   Needs: Docker Desktop running here, and SSH key access to the server as
-  a user in the docker group. The stack's env file (POSTGRES_*) lives at
+  a user in the docker group. The stack's env file (POSTGRES_*, GEMINI_API_KEY) lives at
   ~/tdm-deploy/stack.env on the server and is never sent from this PC.
 
 .EXAMPLE

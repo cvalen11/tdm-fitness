@@ -8,7 +8,7 @@ const MAX_SIDE = 1600;
 type DetectorLike = { detect(source: CanvasImageSource): Promise<{ rawValue: string }[]> };
 type DetectorCtor = new (opts: { formats: string[] }) => DetectorLike;
 
-async function loadImage(file: File): Promise<HTMLImageElement> {
+export async function loadImage(file: File): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -22,7 +22,7 @@ async function loadImage(file: File): Promise<HTMLImageElement> {
 }
 
 /** Draw the photo onto a canvas, downscaled (phone photos are huge) and optionally rotated. */
-function toCanvas(img: HTMLImageElement, rotate90: boolean, maxSide = MAX_SIDE): HTMLCanvasElement {
+export function toCanvas(img: HTMLImageElement, rotate90: boolean, maxSide = MAX_SIDE): HTMLCanvasElement {
   const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.round(img.naturalWidth * scale);
   const h = Math.round(img.naturalHeight * scale);

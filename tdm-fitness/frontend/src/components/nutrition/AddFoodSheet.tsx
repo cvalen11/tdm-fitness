@@ -8,6 +8,7 @@ import LiveScanner from "./LiveScanner";
 import Sheet from "./Sheet";
 import FoodForm from "./FoodForm";
 import QuickAddForm from "./QuickAddForm";
+import PlatePhoto from "./PlatePhoto";
 import ConfirmDialog from "../ConfirmDialog";
 import AmountDialog, { type AmountValues } from "./AmountDialog";
 
@@ -48,6 +49,7 @@ export default function AddFoodSheet({
   const [lastLogged, setLastLogged] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [quickAdd, setQuickAdd] = useState(false);
+  const [platePhoto, setPlatePhoto] = useState(false);
 
   function logged(what: string) {
     setLastLogged(what);
@@ -84,6 +86,18 @@ export default function AddFoodSheet({
           </button>
         </div>
       )}
+
+      <button
+        onClick={() => setPlatePhoto(true)}
+        className="mb-4 flex w-full items-center gap-3 rounded-xl border border-iron-600 bg-graphite-900 px-4 py-3 text-left active:bg-graphite-800"
+      >
+        <Camera size={22} className="shrink-0 text-iron-400" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-chalk-100">Photo of your plate</span>
+          <span className="block text-xs text-chalk-500">Google Gemini estimates the calories and macros</span>
+        </span>
+        <ChevronRight size={18} className="shrink-0 text-chalk-500" aria-hidden="true" />
+      </button>
 
       <div className="mb-4 flex rounded-lg border border-graphite-700 p-0.5">
         {TABS.map((t) => (
@@ -164,6 +178,24 @@ export default function AddFoodSheet({
             onLogged={(name) => {
               setQuickAdd(false);
               logged(`${name} to ${MEAL_LABELS[meal]}`);
+            }}
+          />
+        </Sheet>
+      )}
+
+      {platePhoto && (
+        <Sheet
+          title="Photo of your plate"
+          onClose={() => setPlatePhoto(false)}
+          onBack={() => setPlatePhoto(false)}
+          z="z-[45]"
+        >
+          <PlatePhoto
+            date={date}
+            meal={meal}
+            onLogged={(what) => {
+              setPlatePhoto(false);
+              logged(what);
             }}
           />
         </Sheet>
