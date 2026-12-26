@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Plus, FileUp, Star, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../lib/api";
 import type { Exercise, ExerciseType } from "../lib/types";
+import BackButton from "../components/BackButton";
 
 const types: ExerciseType[] = ["Push", "Pull", "Legs"];
 
@@ -80,6 +81,7 @@ export default function ExerciseLibrary() {
 
   return (
     <div className="p-4 pb-24">
+      <BackButton />
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-bold text-chalk-100">Exercise Library</h1>
         <div className="flex gap-2">

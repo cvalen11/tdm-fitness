@@ -25,6 +25,11 @@ import type {
   ProgressStats,
   YearReview,
   SavedMeal,
+  Peptide,
+  PeptideInput,
+  VialInput,
+  PeptideCalendar,
+  PeptideDoseInput,
 } from "./types";
 
 class ApiError extends Error {
@@ -141,6 +146,32 @@ export const api = {
   settings: () => request<Settings>("/settings"),
   saveSettings: (data: Settings) =>
     request<Settings>("/settings", { method: "PUT", body: JSON.stringify(data) }),
+
+  // --- Peptides ---
+  peptides: (today: string) => request<Peptide[]>(`/peptides?today=${today}`),
+  peptideCalendar: (from: string, to: string, today: string) =>
+    request<PeptideCalendar>(`/peptides/calendar?from=${from}&to=${to}&today=${today}`),
+  createPeptide: (data: PeptideInput & { vial: VialInput }) =>
+    request<{ id: number }>("/peptides", { method: "POST", body: JSON.stringify(data) }),
+  /** Saves the peptide and the vial in use. */
+  savePeptide: (id: number, data: PeptideInput & { vial: VialInput }) =>
+    request<{ id: number }>(`/peptides/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  stopPeptide: (id: number) =>
+    request<{ id: number }>(`/peptides/${id}`, { method: "PATCH", body: JSON.stringify({ isActive: false }) }),
+  resumePeptide: (id: number, startDate: string) =>
+    request<{ id: number }>(`/peptides/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isActive: true, startDate }),
+    }),
+  deletePeptide: (id: number) => request<void>(`/peptides/${id}`, { method: "DELETE" }),
+  startVial: (peptideId: number, data: { doseMg: number; vial: VialInput }) =>
+    request<{ id: number }>(`/peptides/${peptideId}/vials`, { method: "POST", body: JSON.stringify(data) }),
+  deleteVial: (id: number) => request<void>(`/peptides/vials/${id}`, { method: "DELETE" }),
+  logDose: (data: PeptideDoseInput) =>
+    request<{ id: number }>("/peptides/doses", { method: "POST", body: JSON.stringify(data) }),
+  updateDose: (id: number, data: PeptideDoseInput) =>
+    request<{ id: number }>(`/peptides/doses/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteDose: (id: number) => request<void>(`/peptides/doses/${id}`, { method: "DELETE" }),
 
   // --- CSV import ---
   previewWeightCsv: (csv: string) =>

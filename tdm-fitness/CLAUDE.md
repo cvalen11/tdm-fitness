@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-TDM Fitness is a single-user, self-hosted workout, body-weight and food tracker. The stack is an Express + Drizzle (Postgres) backend in `backend/` and a React + Vite + Tailwind SPA in `frontend/`. It is deployed as one Docker container plus Postgres, on a low-resource home server (4GB RAM, Celeron), so the resource limits in `docker-compose.yml` are deliberate. The UI is mobile-first (bottom nav, used from a phone on home wifi).
+TDM Fitness is a single-user, self-hosted workout, body-weight, food and peptide dose tracker. The stack is an Express + Drizzle (Postgres) backend in `backend/` and a React + Vite + Tailwind SPA in `frontend/`. It is deployed as one Docker container plus Postgres, on a low-resource home server (4GB RAM, Celeron), so the resource limits in `docker-compose.yml` are deliberate. The UI is mobile-first (bottom nav, used from a phone on home wifi).
 
 ## Commands
 
@@ -48,7 +48,7 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - The backend is ESM (`"type": "module"`, `NodeNext`), so relative imports must use the `.js` extension.
 - `seed.ts` imports `dotenv/config` before `client.js`, because `client.ts` reads `DATABASE_URL` when the module loads.
 
-**API** (`backend/src/index.ts` mounts the routers under `/api`): `exercises`, `workouts` (also nested routes for workout-exercises and sets), `weight`, `stats` (dashboard, progress, year in review, PRs, per-exercise history), `settings`, `nutrition`, and `import`. `GET /workouts/:id/summary` builds the finish page. There is no CORS: the app and API share an origin, and Vite proxies in dev. Validation is done by hand inside each route with the helpers in `lib/validate.ts`; errors are returned as `{ error: string }`, which `frontend/src/lib/api.ts` turns into an `ApiError`.
+**API** (`backend/src/index.ts` mounts the routers under `/api`): `exercises`, `workouts` (also nested routes for workout-exercises and sets), `weight`, `stats` (dashboard, progress, year in review, PRs, per-exercise history), `settings`, `nutrition`, `peptides`, and `import`. `GET /workouts/:id/summary` builds the finish page. There is no CORS: the app and API share an origin, and Vite proxies in dev. Validation is done by hand inside each route with the helpers in `lib/validate.ts`; errors are returned as `{ error: string }`, which `frontend/src/lib/api.ts` turns into an `ApiError`.
 
 **CSV import** (`routes/csvImport.ts`) is two-phase for both weight and workouts: `POST /preview` validates rows and flags likely duplicates without writing, then `POST /commit` writes. Workout CSV columns are `date, workout_type, exercise, set_number, weight, reps, notes`. Exercise names must already exist in the library (matched case-insensitively). Rows are grouped by date + type into workouts, then by exercise.
 
@@ -65,3 +65,12 @@ There is no test runner, linter or ESLint config at the moment. Use `npm run bui
 - Barcode scanning is **live** (`components/nutrition/LiveScanner.tsx`: `getUserMedia` plus a frame loop; a code must be read in 2 frames in a row to be accepted). Phones only allow the camera on HTTPS, so over plain `http://<ip>:4000` the Scan tab falls back to taking a photo (`readBarcodeFromPhoto`). Decoding uses `BarcodeDetector` when present, otherwise a lazily imported `@zxing/browser` (iOS Safari has no `BarcodeDetector`).
 - `/trend` takes `end` (and `/api/stats/dashboard` takes `today`) from the client so "today" is the phone's local date, not the container's UTC.
 - Migration `0003_nutrition` drops leftover tables and enum types from an older, removed nutrition system before creating the new ones.
+
+**Peptides** (`routes/peptides.ts` at `/api/peptides`, `lib/peptides.ts`; frontend `pages/Peptides.tsx`, `pages/PeptideCalculator.tsx`, `lib/peptides.ts`, `components/peptides/`):
+- `peptides` (usual dose, schedule) → `peptide_vials` → `peptide_doses`. The newest vial of a peptide is the one in use; starting a new one is just inserting a row.
+- A vial's `components` is a JSON list of `{ name, mg }`: one entry for a single peptide, several for a blend. `peptides.dose_mg` always counts the whole blend; "only peptide X" in the calculator is converted before saving.
+- Doses store **units** (1/100 mL, U-100 syringe), the amount physically drawn. The mg are derived from the vial on read, so correcting a vial's strength or water corrects its past doses' mg.
+- Units left = water × 100 − logged doses − `untracked_units`. The last one absorbs a manual correction of "units left" (already used before tracking, spilled) and can be negative.
+- Schedules (`planDoses()`) are computed on read: "every N days" counts from the last dose taken, chosen weekdays are fixed. Nothing before `start_date` is due or missed, so changing a schedule moves `start_date` to today.
+- `/peptides` and `/peptides/calendar` take `today` from the client, like the other date-based routes.
+- The exercise Library has no tab; it's linked from the Workout page.

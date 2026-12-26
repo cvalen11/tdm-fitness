@@ -1,5 +1,5 @@
 import { NavLink, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Dumbbell, History, Scale, Library, Apple } from "lucide-react";
+import { LayoutDashboard, Dumbbell, History, Scale, Syringe, Apple } from "lucide-react";
 import { getLeaveGuard } from "../lib/leaveGuard";
 
 const links = [
@@ -8,7 +8,7 @@ const links = [
   { to: "/food", label: "Food", icon: Apple },
   { to: "/history", label: "History", icon: History },
   { to: "/weight", label: "Weight", icon: Scale },
-  { to: "/exercises", label: "Library", icon: Library },
+  { to: "/peptides", label: "Peptides", icon: Syringe },
 ];
 
 export default function BottomNav() {

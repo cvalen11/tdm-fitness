@@ -9,6 +9,7 @@ import { statsRouter } from "./routes/stats.js";
 import { csvImportRouter } from "./routes/csvImport.js";
 import { nutritionRouter } from "./routes/nutrition.js";
 import { settingsRouter } from "./routes/settings.js";
+import { peptidesRouter } from "./routes/peptides.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -32,6 +33,7 @@ app.use("/api/stats", statsRouter);
 app.use("/api/import", csvImportRouter);
 app.use("/api/nutrition", nutritionRouter);
 app.use("/api/settings", settingsRouter);
+app.use("/api/peptides", peptidesRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });

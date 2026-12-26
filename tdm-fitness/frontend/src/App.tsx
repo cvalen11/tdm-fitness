@@ -15,6 +15,8 @@ import WorkoutSummary from "./pages/WorkoutSummary";
 import Progress from "./pages/Progress";
 import YearReview from "./pages/YearReview";
 import Settings from "./pages/Settings";
+import Peptides from "./pages/Peptides";
+import PeptideCalculator from "./pages/PeptideCalculator";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -38,6 +40,8 @@ export default function App() {
             <Route path="/import" element={<Import />} />
             <Route path="/food" element={<Food />} />
             <Route path="/food/goals" element={<NutritionGoals />} />
+            <Route path="/peptides" element={<Peptides />} />
+            <Route path="/peptides/calculator" element={<PeptideCalculator />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

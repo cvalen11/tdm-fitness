@@ -320,3 +320,66 @@ export type NutritionTrendPoint = {
   weight: number | null;
   weightAvg: number | null;
 };
+
+// --- Peptides ---
+export type VialComponent = { name: string; mg: number };
+export type PeptideSchedule = "none" | "interval" | "weekdays";
+
+export type PeptideVial = {
+  id: number;
+  /** One for a single peptide, several for a blend. */
+  components: VialComponent[];
+  waterMl: number;
+  mixedOn: string;
+  totalMg: number;
+  totalUnits: number;
+  unitsLeft: number;
+  doseCount: number;
+};
+
+export type Peptide = {
+  id: number;
+  name: string;
+  /** Usual dose over the whole vial: for a blend, all its peptides together. */
+  doseMg: number;
+  schedule: PeptideSchedule;
+  intervalDays: number | null;
+  /** 0 = Sunday ... 6 = Saturday */
+  weekdays: number[];
+  startDate: string;
+  isActive: boolean;
+  nextDue: string | null;
+  daysLate: number;
+  lastDose: string | null;
+  /** Newest first: the first one is the vial in use. */
+  vials: PeptideVial[];
+};
+
+export type PeptideInput = Pick<
+  Peptide,
+  "name" | "doseMg" | "schedule" | "intervalDays" | "weekdays" | "startDate"
+>;
+
+export type VialInput = Pick<PeptideVial, "components" | "waterMl" | "mixedOn"> & {
+  /** Left out: the count stays as the logged doses make it. */
+  unitsLeft?: number;
+};
+
+export type PeptideDose = {
+  id: number;
+  date: string;
+  peptideId: number;
+  vialId: number;
+  units: number;
+  mg: number;
+  parts: VialComponent[];
+  notes: string | null;
+};
+
+export type PeptideDoseInput = { vialId: number; date: string; units: number; notes: string | null };
+
+export type PeptideCalendar = {
+  doses: PeptideDose[];
+  due: { date: string; peptideId: number }[];
+  missed: { date: string; peptideId: number }[];
+};

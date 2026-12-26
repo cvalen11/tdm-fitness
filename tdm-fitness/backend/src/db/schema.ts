@@ -10,6 +10,7 @@ import {
   boolean,
   pgEnum,
   index,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
@@ -179,6 +180,63 @@ export const savedMealItems = pgTable("saved_meal_items", {
   sugar: numeric("sugar", { precision: 8, scale: 2 }),
 });
 
+// --- Peptides ---
+export const peptideScheduleEnum = pgEnum("peptide_schedule", ["none", "interval", "weekdays"]);
+
+export type VialComponent = { name: string; mg: number };
+
+// What is taken, how much and how often. dose_mg is the usual dose, counted
+// over the whole vial: for a blend it is all its peptides added together.
+export const peptides = pgTable("peptides", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 100 }).notNull(),
+  doseMg: numeric("dose_mg", { precision: 10, scale: 4 }).notNull(),
+  schedule: peptideScheduleEnum("schedule").notNull().default("none"),
+  // "interval": a dose every N days, counted from the last dose taken.
+  intervalDays: integer("interval_days"),
+  // "weekdays": 0 = Sunday ... 6 = Saturday.
+  weekdays: integer("weekdays").array().notNull().default([]),
+  // Nothing before this day is ever due or missed.
+  startDate: date("start_date").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// One row per mixed vial. The newest one of a peptide is the one in use.
+export const peptideVials = pgTable("peptide_vials", {
+  id: serial("id").primaryKey(),
+  peptideId: integer("peptide_id")
+    .notNull()
+    .references(() => peptides.id, { onDelete: "cascade" }),
+  // One entry for a single peptide, several for a blend.
+  components: jsonb("components").$type<VialComponent[]>().notNull(),
+  waterMl: numeric("water_ml", { precision: 6, scale: 2 }).notNull(),
+  // Units gone without a logged dose: used before tracking, spilled, or left
+  // in the syringe. Negative when the vial held more than expected.
+  untrackedUnits: numeric("untracked_units", { precision: 10, scale: 4 }).notNull().default("0"),
+  mixedOn: date("mixed_on").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// One row per dose. Units (1/100 mL) are what was drawn, so they are what is
+// stored; the mg are worked out from the vial.
+export const peptideDoses = pgTable(
+  "peptide_doses",
+  {
+    id: serial("id").primaryKey(),
+    vialId: integer("vial_id")
+      .notNull()
+      .references(() => peptideVials.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    units: numeric("units", { precision: 10, scale: 4 }).notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    dateIdx: index("peptide_doses_date_idx").on(t.date),
+  })
+);
+
 // --- App settings ---
 // Single row (id = 1). Defaults live in routes/settings.ts too, for before
 // anything has been saved.
@@ -220,6 +278,25 @@ export const setsRelations = relations(sets, ({ one }) => ({
 
 export const foodsRelations = relations(foods, ({ many }) => ({
   entries: many(foodEntries),
+}));
+
+export const peptidesRelations = relations(peptides, ({ many }) => ({
+  vials: many(peptideVials),
+}));
+
+export const peptideVialsRelations = relations(peptideVials, ({ one, many }) => ({
+  peptide: one(peptides, {
+    fields: [peptideVials.peptideId],
+    references: [peptides.id],
+  }),
+  doses: many(peptideDoses),
+}));
+
+export const peptideDosesRelations = relations(peptideDoses, ({ one }) => ({
+  vial: one(peptideVials, {
+    fields: [peptideDoses.vialId],
+    references: [peptideVials.id],
+  }),
 }));
 
 export const savedMealsRelations = relations(savedMeals, ({ many }) => ({

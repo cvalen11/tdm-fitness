@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Library } from "lucide-react";
 import { api } from "../lib/api";
 import { formatShortDate, todayIso } from "../lib/format";
 import { useStartWorkout } from "../lib/useStartWorkout";
@@ -72,6 +72,14 @@ export default function StartWorkout() {
           </button>
         ))}
       </div>
+
+      <Link
+        to="/exercises"
+        className="mt-6 flex h-11 items-center justify-center gap-2 text-sm text-iron-400"
+      >
+        <Library size={18} aria-hidden="true" />
+        Exercise library
+      </Link>
     </div>
   );
 }
