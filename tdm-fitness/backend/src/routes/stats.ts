@@ -5,6 +5,7 @@ import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { estimateOneRepMax, exerciseBest, setVolume, loggedSets, type ExerciseBest } from "../lib/analytics.js";
 import { cardioMetrics, isActivity, ACTIVITIES } from "../lib/cardio.js";
 import { loadSessions } from "../lib/history.js";
+import { ownWorkoutExercises } from "../lib/ownership.js";
 import { liftSeries, summarizeSeries } from "../lib/progressions.js";
 import { computeMilestones, upNext, weeklyStreak, weightComparison } from "../lib/progress.js";
 import { isIsoDate, requireIntParams } from "../lib/validate.js";
@@ -28,6 +29,7 @@ statsRouter.get("/dashboard", async (req, res) => {
     const weightRows = await db
       .select()
       .from(weightEntries)
+      .where(eq(weightEntries.userId, req.user.id))
       .orderBy(asc(weightEntries.date));
 
     const currentWeight = weightRows.at(-1) ?? null;
@@ -51,7 +53,7 @@ statsRouter.get("/dashboard", async (req, res) => {
 
     // --- Workout counts ---
     // Sessions only include workouts with something logged.
-    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(), loadSettings()]);
+    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(req.user.id), loadSettings(req.user.id)]);
     const month = today.slice(0, 7);
     const streak = weeklyStreak(sessions.map((s) => s.date), weeklyGoal, today);
 
@@ -70,7 +72,7 @@ statsRouter.get("/dashboard", async (req, res) => {
       }));
 
     const open = await db.query.workouts.findFirst({
-      where: isNull(workouts.finishedAt),
+      where: and(eq(workouts.userId, req.user.id), isNull(workouts.finishedAt)),
       orderBy: [desc(workouts.id)],
       with: { workoutExercises: { with: { sets: true } } },
     });
@@ -113,7 +115,7 @@ statsRouter.get("/progress", async (req, res) => {
     const today = req.query.today ?? new Date().toISOString().slice(0, 10);
     if (!isIsoDate(today)) return res.status(400).json({ error: "today must be YYYY-MM-DD" });
 
-    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(), loadSettings()]);
+    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(req.user.id), loadSettings(req.user.id)]);
     const totalVolume = sessions.reduce((sum, s) => sum + s.volume, 0);
 
     res.json({
@@ -142,17 +144,25 @@ statsRouter.get("/year/:year", async (req, res) => {
     const to = `${year}-12-31`;
 
     const [allSessions, { weeklyGoal }, weights, [food]] = await Promise.all([
-      loadSessions(),
-      loadSettings(),
+      loadSessions(req.user.id),
+      loadSettings(req.user.id),
       db
         .select({ weight: weightEntries.weight })
         .from(weightEntries)
-        .where(and(gte(weightEntries.date, from), lte(weightEntries.date, to)))
+        .where(
+          and(
+            eq(weightEntries.userId, req.user.id),
+            gte(weightEntries.date, from),
+            lte(weightEntries.date, to)
+          )
+        )
         .orderBy(asc(weightEntries.date), asc(weightEntries.id)),
       db
         .select({ days: sql<number>`count(distinct ${foodEntries.date})::int` })
         .from(foodEntries)
-        .where(and(gte(foodEntries.date, from), lte(foodEntries.date, to))),
+        .where(
+          and(eq(foodEntries.userId, req.user.id), gte(foodEntries.date, from), lte(foodEntries.date, to))
+        ),
     ]);
     const sessions = allSessions.filter((s) => s.date >= from && s.date <= to);
 
@@ -257,10 +267,11 @@ statsRouter.get("/year/:year", async (req, res) => {
 
 // GET /api/stats/prs - all-time personal records across every exercise
 // that has at least one logged set. One query for all history, aggregated
-// in JS - cheap at this scale (single user, a few dozen exercises).
-statsRouter.get("/prs", async (_req, res) => {
+// in JS - cheap at this scale (one person, a few dozen exercises).
+statsRouter.get("/prs", async (req, res) => {
   try {
     const history = await db.query.workoutExercises.findMany({
+      where: ownWorkoutExercises(req.user.id),
       with: {
         exercise: true,
         workout: true,
@@ -338,9 +349,12 @@ statsRouter.get("/progressions", async (req, res) => {
     if (!isIsoDate(today)) return res.status(400).json({ error: "today must be YYYY-MM-DD" });
 
     const [sessions, library, cardio] = await Promise.all([
-      loadSessions(),
-      db.select({ id: exercises.id, name: exercises.name, workoutType: exercises.workoutType }).from(exercises),
-      loadCardio(),
+      loadSessions(req.user.id),
+      db
+        .select({ id: exercises.id, name: exercises.name, workoutType: exercises.workoutType })
+        .from(exercises)
+        .where(eq(exercises.userId, req.user.id)),
+      loadCardio(req.user.id),
     ]);
 
     const lifts = library.flatMap((e) => {
@@ -390,7 +404,7 @@ statsRouter.get("/cardio/:activity", async (req, res) => {
   try {
     const { activity } = req.params;
     if (!isActivity(activity)) return res.status(404).json({ error: "Activity not found" });
-    const sessions = (await loadCardio()).filter((s) => s.activity === activity);
+    const sessions = (await loadCardio(req.user.id)).filter((s) => s.activity === activity);
     res.json({
       activity,
       name: ACTIVITIES[activity].name,
@@ -409,14 +423,14 @@ statsRouter.get("/exercise/:id", async (req, res) => {
     const exerciseId = Number(req.params.id);
 
     const exercise = await db.query.exercises.findFirst({
-      where: eq(exercises.id, exerciseId),
+      where: and(eq(exercises.id, exerciseId), eq(exercises.userId, req.user.id)),
     });
     if (!exercise) return res.status(404).json({ error: "Exercise not found" });
 
     // Every workout_exercise entry for this exercise, each with its sets
     // and parent workout date.
     const history = await db.query.workoutExercises.findMany({
-      where: eq(workoutExercises.exerciseId, exerciseId),
+      where: and(eq(workoutExercises.exerciseId, exerciseId), ownWorkoutExercises(req.user.id)),
       with: {
         workout: true,
         sets: { orderBy: (s, { asc }) => [asc(s.setNumber)] },

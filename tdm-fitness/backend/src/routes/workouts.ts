@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
 import { workouts, workoutExercises, sets, exercises } from "../db/schema.js";
-import { eq, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, desc, inArray, isNull, sql } from "drizzle-orm";
 import {
   setVolume,
   estimateOneRepMax,
@@ -11,6 +11,7 @@ import {
   lastSessionRepsNote,
 } from "../lib/analytics.js";
 import { loadSessions } from "../lib/history.js";
+import { ownSets, ownWorkoutExercises } from "../lib/ownership.js";
 import { computeMilestones, weeklyStreak } from "../lib/progress.js";
 import { isIsoDate, repsError, requireIntParams, weightError } from "../lib/validate.js";
 import { loadSettings } from "./settings.js";
@@ -26,6 +27,18 @@ function queryInt(v: unknown, fallback: number, min: number, max: number): numbe
   return Number.isInteger(n) ? Math.min(Math.max(n, min), max) : fallback;
 }
 
+/** True when every id is an exercise in this user's own library. */
+async function ownsExercises(userId: number, ids: unknown[]): Promise<boolean> {
+  const unique = [...new Set(ids)];
+  if (!unique.every((id): id is number => Number.isInteger(id))) return false;
+  if (unique.length === 0) return true;
+  const found = await db
+    .select({ id: exercises.id })
+    .from(exercises)
+    .where(and(eq(exercises.userId, userId), inArray(exercises.id, unique)));
+  return found.length === unique.length;
+}
+
 // GET /api/workouts - list workouts, most recent first, with a lightweight
 // summary (exercise count, total volume) so the history page doesn't need
 // to fetch every set just to render a list.
@@ -35,6 +48,7 @@ workoutsRouter.get("/", async (req, res) => {
     const offset = queryInt(req.query.offset, 0, 0, 1_000_000);
 
     const rows = await db.query.workouts.findMany({
+      where: eq(workouts.userId, req.user.id),
       orderBy: [desc(workouts.date), desc(workouts.id)],
       limit,
       offset,
@@ -79,7 +93,7 @@ workoutsRouter.get("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
     const workout = await db.query.workouts.findFirst({
-      where: eq(workouts.id, id),
+      where: and(eq(workouts.id, id), eq(workouts.userId, req.user.id)),
       with: {
         workoutExercises: {
           orderBy: (we, { asc }) => [asc(we.orderIndex)],
@@ -121,12 +135,15 @@ workoutsRouter.get("/:id/summary", async (req, res) => {
     if (!isIsoDate(today)) return res.status(400).json({ error: "today must be YYYY-MM-DD" });
 
     const workout = await db.query.workouts.findFirst({
-      where: eq(workouts.id, id),
+      where: and(eq(workouts.id, id), eq(workouts.userId, req.user.id)),
       with: { workoutExercises: { with: { sets: true } } },
     });
     if (!workout) return res.status(404).json({ error: "Workout not found" });
 
-    const [sessions, { weeklyGoal }] = await Promise.all([loadSessions(), loadSettings()]);
+    const [sessions, { weeklyGoal }] = await Promise.all([
+      loadSessions(req.user.id),
+      loadSettings(req.user.id),
+    ]);
     const index = sessions.findIndex((s) => s.id === id);
     const session = index === -1 ? null : sessions[index];
     // Only what came before it, so an old workout's summary never changes
@@ -188,7 +205,7 @@ workoutsRouter.post("/:id/finish", async (req, res) => {
     const [updated] = await db
       .update(workouts)
       .set({ finishedAt: sql`coalesce(${workouts.finishedAt}, now())` })
-      .where(eq(workouts.id, Number(req.params.id)))
+      .where(and(eq(workouts.id, Number(req.params.id)), eq(workouts.userId, req.user.id)))
       .returning();
     if (!updated) return res.status(404).json({ error: "Workout not found" });
     res.json(updated);
@@ -223,12 +240,15 @@ workoutsRouter.post("/", async (req, res) => {
         const invalid = weightError(set?.weight) ?? repsError(set?.reps);
         if (invalid) return res.status(400).json({ error: invalid });
       }
+      if (!(await ownsExercises(req.user.id, exerciseInputs.map((e) => e?.exerciseId)))) {
+        return res.status(400).json({ error: "Unknown exercise" });
+      }
     }
 
     const { workout: result, resumed } = await db.transaction(async (tx) => {
       if (useDefaults === true) {
         const open = await tx.query.workouts.findMany({
-          where: isNull(workouts.finishedAt),
+          where: and(eq(workouts.userId, req.user.id), isNull(workouts.finishedAt)),
           orderBy: [desc(workouts.id)],
           with: { workoutExercises: { with: { sets: true } } },
         });
@@ -252,6 +272,7 @@ workoutsRouter.post("/", async (req, res) => {
       const [workout] = await tx
         .insert(workouts)
         .values({
+          userId: req.user.id,
           date,
           workoutType,
           notes: notes ?? null,
@@ -267,7 +288,12 @@ workoutsRouter.post("/", async (req, res) => {
           workoutType === "Upper" ? ["Push", "Pull"] : [workoutType];
         const defaults = await tx.query.exercises.findMany({
           where: (e, { and, eq, inArray }) =>
-            and(inArray(e.workoutType, exerciseTypes), eq(e.isDefault, true), eq(e.isActive, true)),
+            and(
+              eq(e.userId, req.user.id),
+              inArray(e.workoutType, exerciseTypes),
+              eq(e.isDefault, true),
+              eq(e.isActive, true)
+            ),
           orderBy: (e, { asc }) => [asc(e.workoutType), asc(e.defaultOrder), asc(e.name)],
         });
 
@@ -363,7 +389,7 @@ workoutsRouter.patch("/:id", async (req, res) => {
     const [updated] = await db
       .update(workouts)
       .set(updates)
-      .where(eq(workouts.id, id))
+      .where(and(eq(workouts.id, id), eq(workouts.userId, req.user.id)))
       .returning();
 
     if (!updated) return res.status(404).json({ error: "Workout not found" });
@@ -379,7 +405,10 @@ workoutsRouter.patch("/:id", async (req, res) => {
 workoutsRouter.delete("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const deleted = await db.delete(workouts).where(eq(workouts.id, id)).returning();
+    const deleted = await db
+      .delete(workouts)
+      .where(and(eq(workouts.id, id), eq(workouts.userId, req.user.id)))
+      .returning();
     if (deleted.length === 0) return res.status(404).json({ error: "Workout not found" });
     res.status(204).send();
   } catch (err) {
@@ -394,8 +423,13 @@ workoutsRouter.post("/:id/exercises", async (req, res) => {
     const workoutId = Number(req.params.id);
     const { exerciseId } = req.body;
 
-    const workout = await db.query.workouts.findFirst({ where: eq(workouts.id, workoutId) });
+    const workout = await db.query.workouts.findFirst({
+      where: and(eq(workouts.id, workoutId), eq(workouts.userId, req.user.id)),
+    });
     if (!workout) return res.status(404).json({ error: "Workout not found" });
+    if (!(await ownsExercises(req.user.id, [exerciseId]))) {
+      return res.status(400).json({ error: "Unknown exercise" });
+    }
 
     const existingCount = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -421,7 +455,7 @@ workoutsRouter.delete("/exercises/:workoutExerciseId", async (req, res) => {
     const id = Number(req.params.workoutExerciseId);
     const deleted = await db
       .delete(workoutExercises)
-      .where(eq(workoutExercises.id, id))
+      .where(and(eq(workoutExercises.id, id), ownWorkoutExercises(req.user.id)))
       .returning();
     if (deleted.length === 0)
       return res.status(404).json({ error: "Workout exercise not found" });
@@ -445,7 +479,7 @@ workoutsRouter.patch("/exercises/:workoutExerciseId", async (req, res) => {
     const [updated] = await db
       .update(workoutExercises)
       .set({ notes: notes?.trim() ? notes : null })
-      .where(eq(workoutExercises.id, id))
+      .where(and(eq(workoutExercises.id, id), ownWorkoutExercises(req.user.id)))
       .returning();
 
     if (!updated) return res.status(404).json({ error: "Workout exercise not found" });
@@ -469,6 +503,11 @@ workoutsRouter.post("/exercises/:workoutExerciseId/sets", async (req, res) => {
     }
     const invalid = weightError(weight) ?? repsError(reps);
     if (invalid) return res.status(400).json({ error: invalid });
+
+    const workoutExercise = await db.query.workoutExercises.findFirst({
+      where: and(eq(workoutExercises.id, workoutExerciseId), ownWorkoutExercises(req.user.id)),
+    });
+    if (!workoutExercise) return res.status(404).json({ error: "Workout exercise not found" });
 
     const existing = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -509,7 +548,11 @@ workoutsRouter.patch("/sets/:setId", async (req, res) => {
       return res.status(400).json({ error: "No fields to update" });
     }
 
-    const [updated] = await db.update(sets).set(updates).where(eq(sets.id, id)).returning();
+    const [updated] = await db
+      .update(sets)
+      .set(updates)
+      .where(and(eq(sets.id, id), ownSets(req.user.id)))
+      .returning();
     if (!updated) return res.status(404).json({ error: "Set not found" });
     res.json(updated);
   } catch (err) {
@@ -524,7 +567,9 @@ workoutsRouter.delete("/sets/:setId", async (req, res) => {
   try {
     const id = Number(req.params.setId);
 
-    const target = await db.query.sets.findFirst({ where: eq(sets.id, id) });
+    const target = await db.query.sets.findFirst({
+      where: and(eq(sets.id, id), ownSets(req.user.id)),
+    });
     if (!target) return res.status(404).json({ error: "Set not found" });
 
     await db.transaction(async (tx) => {

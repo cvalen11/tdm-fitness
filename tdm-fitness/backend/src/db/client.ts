@@ -10,7 +10,10 @@ if (!connectionString) {
   );
 }
 
-// A small connection pool is plenty for a single-user app on a 4GB box.
+// A small connection pool is plenty for a few people on a 4GB box.
 const queryClient = postgres(connectionString, { max: 5 });
 
 export const db = drizzle(queryClient, { schema });
+
+/** What db.transaction() hands to its callback. */
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];

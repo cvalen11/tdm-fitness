@@ -71,6 +71,24 @@ export type LastPerformance = {
   allTimeBest: { weight: number; oneRepMax: number; bodyweightReps: number } | null;
 };
 
+export type User = { id: number; username: string; isAdmin: boolean };
+
+export type AuthStatus = {
+  user: User | null;
+  /** the owner hasn't created their account yet */
+  needsSetup: boolean;
+};
+
+/** Only the owner can fetch this. */
+export type People = {
+  users: (User & { createdAt: string })[];
+  /** links nobody has used yet */
+  invites: { id: number; createdAt: string; expiresAt: string }[];
+};
+
+/** The token goes after /join# and can't be fetched again. */
+export type AccountLink = { token: string; expiresAt: string };
+
 export type Settings = {
   /** workouts per week */
   weeklyGoal: number;

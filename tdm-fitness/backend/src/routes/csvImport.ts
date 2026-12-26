@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { eq } from "drizzle-orm";
 import { parse } from "csv-parse/sync";
 import { db } from "../db/client.js";
 import { weightEntries, workouts, workoutExercises, sets, exercises } from "../db/schema.js";
@@ -54,7 +55,12 @@ csvImportRouter.post("/weight/preview", async (req, res) => {
     // duplicates. Not auto-skipped here - just surfaced for the user to
     // decide on before committing.
     const existingDates = new Set(
-      (await db.select({ date: weightEntries.date }).from(weightEntries)).map((r) => r.date)
+      (
+        await db
+          .select({ date: weightEntries.date })
+          .from(weightEntries)
+          .where(eq(weightEntries.userId, req.user.id))
+      ).map((r) => r.date)
     );
     for (const r of results) {
       if (r.valid && r.data && existingDates.has(r.data.date)) {
@@ -96,7 +102,12 @@ csvImportRouter.post("/weight/commit", async (req, res) => {
     }
 
     const existingDates = new Set(
-      (await db.select({ date: weightEntries.date }).from(weightEntries)).map((r) => r.date)
+      (
+        await db
+          .select({ date: weightEntries.date })
+          .from(weightEntries)
+          .where(eq(weightEntries.userId, req.user.id))
+      ).map((r) => r.date)
     );
 
     let imported = 0;
@@ -109,6 +120,7 @@ csvImportRouter.post("/weight/commit", async (req, res) => {
         continue;
       }
       await db.insert(weightEntries).values({
+        userId: req.user.id,
         date: r.data.date,
         weight: String(r.data.weight),
         notes: r.data.notes,
@@ -136,9 +148,10 @@ type WorkoutCsvRow = {
 };
 
 async function validateWorkoutRows(
+  userId: number,
   records: Record<string, string>[]
 ): Promise<RowResult<WorkoutCsvRow>[]> {
-  const allExercises = await db.select().from(exercises);
+  const allExercises = await db.select().from(exercises).where(eq(exercises.userId, userId));
   const exerciseByName = new Map(allExercises.map((e) => [e.name.toLowerCase(), e]));
 
   return records.map((r, i) => {
@@ -209,12 +222,13 @@ csvImportRouter.post("/workouts/preview", async (req, res) => {
     }
 
     const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
-    const results = await validateWorkoutRows(records);
+    const results = await validateWorkoutRows(req.user.id, records);
 
     // A "duplicate" here means: a workout already exists on this date with
     // this workout_type, containing this exercise at this exact set_number
     // with this exact weight/reps. Flagged for the user, not auto-skipped.
     const existingWorkouts = await db.query.workouts.findMany({
+      where: eq(workouts.userId, req.user.id),
       with: { workoutExercises: { with: { exercise: true, sets: true } } },
     });
     const existingKeys = new Set<string>();
@@ -262,7 +276,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
     }
 
     const records = parse(csv, { columns: true, skip_empty_lines: true, trim: true }) as Record<string, string>[];
-    const results = await validateWorkoutRows(records);
+    const results = await validateWorkoutRows(req.user.id, records);
     const invalid = results.filter((r) => !r.valid);
 
     if (invalid.length > 0) {
@@ -273,6 +287,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
     }
 
     const existingWorkouts = await db.query.workouts.findMany({
+      where: eq(workouts.userId, req.user.id),
       with: { workoutExercises: { with: { exercise: true, sets: true } } },
     });
     const existingKeys = new Set<string>();
@@ -286,7 +301,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
       }
     }
 
-    const allExercises = await db.select().from(exercises);
+    const allExercises = await db.select().from(exercises).where(eq(exercises.userId, req.user.id));
     const exerciseByName = new Map(allExercises.map((e) => [e.name.toLowerCase(), e]));
 
     // Group rows by (date, workoutType) -> exerciseName -> [set rows]
@@ -323,6 +338,7 @@ csvImportRouter.post("/workouts/commit", async (req, res) => {
         const [workout] = await tx
           .insert(workouts)
           .values({
+            userId: req.user.id,
             date,
             workoutType: workoutType as "Push" | "Pull" | "Legs" | "Upper",
             finishedAt: new Date(),

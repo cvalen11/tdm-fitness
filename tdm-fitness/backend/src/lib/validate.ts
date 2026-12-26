@@ -30,3 +30,10 @@ export function repsError(v: unknown): string | null {
     ? null
     : "Reps must be a whole number from 1 to 999, or blank";
 }
+
+/** True when a write failed because a value that must be unique is taken. */
+export function isUniqueViolation(err: unknown): boolean {
+  // Drizzle wraps the database's own error as the cause.
+  const e = err as { code?: string; cause?: { code?: string } } | null;
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}

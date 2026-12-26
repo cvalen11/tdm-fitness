@@ -1,24 +1,31 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
-import { exercises } from "../db/schema.js";
+import { exercises, workoutExercises } from "../db/schema.js";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { requireIntParams } from "../lib/validate.js";
+import { ownWorkoutExercises } from "../lib/ownership.js";
 import { suggestNextTarget, exerciseBest, loggedSets, pickLastSession } from "../lib/analytics.js";
 
 export const exercisesRouter = Router();
 requireIntParams(exercisesRouter, "id");
 
 /**
- * Error for a new exercise name, or null when it's free. Names are unique
- * ignoring case and type, because CSV import matches exercises by name.
+ * Error for a new exercise name, or null when it's free. A user's names are
+ * unique ignoring case and type, because CSV import matches exercises by name.
  */
-async function nameError(name: unknown, exceptId = 0): Promise<string | null> {
+async function nameError(userId: number, name: unknown, exceptId = 0): Promise<string | null> {
   if (typeof name !== "string" || !name.trim()) return "name is required";
   if (name.trim().length > 100) return "name must be at most 100 characters";
   const [taken] = await db
     .select({ name: exercises.name, isActive: exercises.isActive })
     .from(exercises)
-    .where(and(sql`lower(${exercises.name}) = ${name.trim().toLowerCase()}`, ne(exercises.id, exceptId)))
+    .where(
+      and(
+        eq(exercises.userId, userId),
+        sql`lower(${exercises.name}) = ${name.trim().toLowerCase()}`,
+        ne(exercises.id, exceptId)
+      )
+    )
     .limit(1);
   if (!taken) return null;
   return `"${taken.name}" is already in the library${taken.isActive ? "" : " (deactivated)"}.`;
@@ -26,12 +33,12 @@ async function nameError(name: unknown, exceptId = 0): Promise<string | null> {
 
 // GET /api/exercises - list all exercises (active by default), grouped by
 // workout type on the frontend. Kept simple for now; filtering/pagination
-// isn't needed at this scale (a few dozen rows, single user).
+// isn't needed at this scale (a few dozen rows per user).
 exercisesRouter.get("/", async (req, res) => {
   try {
     const includeInactive = req.query.includeInactive === "true";
     const rows = await db.query.exercises.findMany({
-      where: includeInactive ? undefined : (e, { eq }) => eq(e.isActive, true),
+      where: and(eq(exercises.userId, req.user.id), includeInactive ? undefined : eq(exercises.isActive, true)),
       orderBy: [asc(exercises.workoutType), asc(exercises.name)],
     });
     res.json(rows);
@@ -45,7 +52,7 @@ exercisesRouter.get("/", async (req, res) => {
 exercisesRouter.post("/", async (req, res) => {
   try {
     const { name, workoutType } = req.body;
-    const invalid = await nameError(name);
+    const invalid = await nameError(req.user.id, name);
     if (invalid) return res.status(400).json({ error: invalid });
     if (!["Push", "Pull", "Legs"].includes(workoutType)) {
       return res.status(400).json({ error: "workoutType must be Push, Pull, or Legs" });
@@ -53,7 +60,7 @@ exercisesRouter.post("/", async (req, res) => {
 
     const [created] = await db
       .insert(exercises)
-      .values({ name: name.trim(), workoutType })
+      .values({ userId: req.user.id, name: name.trim(), workoutType })
       .returning();
     res.status(201).json(created);
   } catch (err) {
@@ -70,7 +77,7 @@ exercisesRouter.patch("/:id", async (req, res) => {
 
     const updates: Partial<typeof exercises.$inferInsert> = {};
     if (name !== undefined) {
-      const invalid = await nameError(name, id);
+      const invalid = await nameError(req.user.id, name, id);
       if (invalid) return res.status(400).json({ error: invalid });
       updates.name = name.trim();
     }
@@ -87,12 +94,20 @@ exercisesRouter.patch("/:id", async (req, res) => {
     // Newly made default with no explicit position: put it at the end of
     // that workout type's default list.
     if (isDefault === true && defaultOrder === undefined) {
-      const current = await db.query.exercises.findFirst({ where: eq(exercises.id, id) });
+      const current = await db.query.exercises.findFirst({
+        where: and(eq(exercises.id, id), eq(exercises.userId, req.user.id)),
+      });
       if (current && !current.isDefault) {
         const [{ max }] = await db
           .select({ max: sql<number>`coalesce(max(${exercises.defaultOrder}), 0)::int` })
           .from(exercises)
-          .where(and(eq(exercises.workoutType, current.workoutType), eq(exercises.isDefault, true)));
+          .where(
+            and(
+              eq(exercises.userId, req.user.id),
+              eq(exercises.workoutType, current.workoutType),
+              eq(exercises.isDefault, true)
+            )
+          );
         updates.defaultOrder = max + 1;
       }
     }
@@ -104,7 +119,7 @@ exercisesRouter.patch("/:id", async (req, res) => {
     const [updated] = await db
       .update(exercises)
       .set(updates)
-      .where(eq(exercises.id, id))
+      .where(and(eq(exercises.id, id), eq(exercises.userId, req.user.id)))
       .returning();
 
     if (!updated) return res.status(404).json({ error: "Exercise not found" });
@@ -123,7 +138,7 @@ exercisesRouter.delete("/:id", async (req, res) => {
     const id = Number(req.params.id);
 
     const inUse = await db.query.workoutExercises.findFirst({
-      where: (we, { eq }) => eq(we.exerciseId, id),
+      where: and(eq(workoutExercises.exerciseId, id), ownWorkoutExercises(req.user.id)),
     });
 
     if (inUse) {
@@ -133,7 +148,10 @@ exercisesRouter.delete("/:id", async (req, res) => {
       });
     }
 
-    const deleted = await db.delete(exercises).where(eq(exercises.id, id)).returning();
+    const deleted = await db
+      .delete(exercises)
+      .where(and(eq(exercises.id, id), eq(exercises.userId, req.user.id)))
+      .returning();
     if (deleted.length === 0) return res.status(404).json({ error: "Exercise not found" });
     res.status(204).send();
   } catch (err) {
@@ -156,7 +174,7 @@ exercisesRouter.get("/:id/last-performance", async (req, res) => {
       : null;
 
     const historyForPr = await db.query.workoutExercises.findMany({
-      where: (we, { eq }) => eq(we.exerciseId, id),
+      where: and(eq(workoutExercises.exerciseId, id), ownWorkoutExercises(req.user.id)),
       with: {
         workout: true,
         sets: { orderBy: (s, { asc }) => [asc(s.setNumber)] },

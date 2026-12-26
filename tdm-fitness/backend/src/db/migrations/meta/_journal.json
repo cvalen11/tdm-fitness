@@ -50,6 +50,13 @@
       "when": 1798272473133,
       "tag": "0006_cardio",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798273573601,
+      "tag": "0007_accounts",
+      "breakpoints": true
     }
   ]
 }

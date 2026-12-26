@@ -36,6 +36,9 @@ import type {
   CardioSession,
   CardioStats,
   Progression,
+  AuthStatus,
+  People,
+  AccountLink,
 } from "./types";
 
 class ApiError extends Error {
@@ -48,6 +51,14 @@ class ApiError extends Error {
   }
 }
 
+const SIGNED_OUT = "signed-out";
+
+/** Calls back when the server says this browser isn't logged in. Returns the cleanup. */
+export function onSignedOut(callback: () => void) {
+  window.addEventListener(SIGNED_OUT, callback);
+  return () => window.removeEventListener(SIGNED_OUT, callback);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
     headers: { "Content-Type": "application/json" },
@@ -58,6 +69,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    // The login page's own calls answer 401 for a wrong password.
+    if (res.status === 401 && path !== "/auth/login") window.dispatchEvent(new Event(SIGNED_OUT));
     throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`, body);
   }
 
@@ -66,6 +79,26 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // --- Accounts ---
+  me: () => request<AuthStatus>("/auth/me"),
+  setUp: (data: { username: string; password: string }) =>
+    request<void>("/auth/setup", { method: "POST", body: JSON.stringify(data) }),
+  logIn: (data: { username: string; password: string }) =>
+    request<void>("/auth/login", { method: "POST", body: JSON.stringify(data) }),
+  logOut: () => request<void>("/auth/logout", { method: "POST" }),
+  changePassword: (data: { currentPassword: string; newPassword: string }) =>
+    request<void>("/auth/password", { method: "POST", body: JSON.stringify(data) }),
+  /** username = whose password it resets, or null for an invite. */
+  checkLink: (token: string) =>
+    request<{ username: string | null }>("/auth/link", { method: "POST", body: JSON.stringify({ token }) }),
+  applyLink: (data: { token: string; username: string; password: string }) =>
+    request<void>("/auth/link/use", { method: "POST", body: JSON.stringify(data) }),
+  people: () => request<People>("/users"),
+  createInvite: () => request<AccountLink>("/users/invites", { method: "POST" }),
+  cancelInvite: (id: number) => request<void>(`/users/invites/${id}`, { method: "DELETE" }),
+  createResetLink: (userId: number) => request<AccountLink>(`/users/${userId}/reset-link`, { method: "POST" }),
+  removeUser: (id: number) => request<void>(`/users/${id}`, { method: "DELETE" }),
+
   // --- Exercises ---
   listExercises: (includeInactive = false) =>
     request<Exercise[]>(`/exercises${includeInactive ? "?includeInactive=true" : ""}`),

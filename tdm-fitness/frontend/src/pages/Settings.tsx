@@ -1,11 +1,15 @@
 import { useEffect, useId, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import type { Settings as Values } from "../lib/types";
+import { storeRestEnd } from "../lib/rest";
+import { useUser } from "../lib/user";
 import BackButton from "../components/BackButton";
 
 const minutes = (s: number) => (s === 0 ? "Off" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
 
 export default function Settings() {
+  const user = useUser();
   const [values, setValues] = useState<Values | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +31,18 @@ export default function Settings() {
     } catch (e) {
       setValues(previous);
       setError(`Couldn't save: ${e instanceof Error ? e.message : "try again"}`);
+    }
+  }
+
+  async function logOut() {
+    setError(null);
+    try {
+      await api.logOut();
+      storeRestEnd(null);
+      // A full load, so nothing of this account stays in memory.
+      window.location.assign("/");
+    } catch (e) {
+      setError(`Couldn't log out: ${e instanceof Error ? e.message : "try again"}`);
     }
   }
 
@@ -71,6 +87,21 @@ export default function Settings() {
           {error}
         </p>
       )}
+      <section className="mt-6 space-y-3 border-t border-graphite-700 pt-5">
+        <h2 className="font-medium text-chalk-100">Account</h2>
+        <p className="text-sm text-chalk-500">Logged in as {user.username}</p>
+        {user.isAdmin && (
+          <Link to="/settings/people" className="btn-secondary block w-full text-center">
+            People and invites
+          </Link>
+        )}
+        <Link to="/settings/password" className="btn-secondary block w-full text-center">
+          Change password
+        </Link>
+        <button onClick={logOut} className="btn-secondary w-full">
+          Log out
+        </button>
+      </section>
       {!window.isSecureContext && (
         <p className="mt-6 text-sm text-chalk-500">
           Keeping the screen on during a workout only works when the app is opened over https://

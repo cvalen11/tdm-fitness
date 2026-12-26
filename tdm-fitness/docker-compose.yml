@@ -9,7 +9,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     # Postgres' defaults assume more RAM than a 4GB box has to spare, once
     # the OS, Docker itself, and Portainer are all accounted for. These
-    # are conservative for a single-user app - max_connections=20 is
+    # are conservative for a handful of users - max_connections=20 is
     # already generous (the app pool only ever opens 5-6).
     command: >
       postgres
@@ -48,6 +48,8 @@ services:
       # Free Gemini key for estimating meals from a photo. Optional: without
       # it that one feature says it isn't set up, and the rest works.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Meal photos each person can estimate per day. They all share that key.
+      PHOTOS_PER_DAY: ${PHOTOS_PER_DAY:-10}
       # Node's default heap sizing assumes way more RAM than this box
       # has; cap it well under the container memory limit below so a
       # traffic spike triggers a clean GC pause instead of an OOM kill.
@@ -60,7 +62,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Migrate + seed + start all run sequentially on container boot
+      # Migrate + start run sequentially on container boot
       # (see docker-entrypoint.sh) - generous on a Celeron N3350 so a
       # slow first boot doesn't get flagged unhealthy and restarted
       # mid-migration.

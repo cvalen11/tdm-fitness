@@ -11,15 +11,21 @@ import { csvImportRouter } from "./routes/csvImport.js";
 import { nutritionRouter } from "./routes/nutrition.js";
 import { settingsRouter } from "./routes/settings.js";
 import { peptidesRouter } from "./routes/peptides.js";
+import { authRouter } from "./routes/auth.js";
+import { usersRouter } from "./routes/users.js";
+import { requireAdmin, requireUser } from "./lib/auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
+// Believe Caddy when it says a request came in over HTTPS, which decides how
+// the login cookie is set (lib/auth.ts). Nothing else relies on proxy headers.
+app.set("trust proxy", true);
+
 // No CORS headers on purpose: the frontend is always same-origin (Express in
-// production, Vite's proxy in dev), and with no login, allowing other sites
-// would let any web page opened on the home network read or change data.
-app.use(express.json({ limit: "5mb" }));
+// production, Vite's proxy in dev), and allowing other sites would let any web
+// page a signed-in person opens read or change their data.
 
 // --- API routes ---
 // Used by the container health check.
@@ -27,6 +33,12 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
+// The only routes that work signed out.
+app.use("/api/auth", express.json({ limit: "10kb" }), authRouter);
+
+// Everything below needs a login, and sees only that user's data (req.user).
+app.use("/api", requireUser, express.json({ limit: "5mb" }));
+app.use("/api/users", requireAdmin, usersRouter);
 app.use("/api/exercises", exercisesRouter);
 app.use("/api/workouts", workoutsRouter);
 app.use("/api/cardio", cardioRouter);

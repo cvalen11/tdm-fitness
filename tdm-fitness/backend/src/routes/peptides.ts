@@ -1,9 +1,10 @@
 import { Router, type Response } from "express";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { peptides, peptideVials, peptideDoses, type VialComponent } from "../db/schema.js";
 import { addDays } from "../lib/analytics.js";
 import { round } from "../lib/nutrition.js";
+import { ownDoses, ownVials } from "../lib/ownership.js";
 import { UNITS_PER_ML, doseParts, planDoses, sumMg } from "../lib/peptides.js";
 import { isIsoDate, requireIntParams } from "../lib/validate.js";
 
@@ -119,9 +120,10 @@ function parseDose(body: Record<string, unknown>) {
 
 // --- Reading ---
 
-/** Every peptide with its vials (newest first) and their doses. */
-const loadPeptides = () =>
+/** Every peptide of a user, with its vials (newest first) and their doses. */
+const loadPeptides = (userId: number) =>
   db.query.peptides.findMany({
+    where: eq(peptides.userId, userId),
     orderBy: [asc(peptides.id)],
     with: { vials: { orderBy: [desc(peptideVials.id)], with: { doses: true } } },
   });
@@ -171,7 +173,7 @@ function peptideJson(p: PeptideRow, today: string) {
 peptidesRouter.get("/", async (req, res) => {
   try {
     const today = parseDate(req.query.today, "today");
-    res.json((await loadPeptides()).map((p) => peptideJson(p, today)));
+    res.json((await loadPeptides(req.user.id)).map((p) => peptideJson(p, today)));
   } catch (err) {
     handleError(res, err, "fetch peptides");
   }
@@ -186,7 +188,7 @@ peptidesRouter.get("/calendar", async (req, res) => {
     if (to < from || to > addDays(from, 400)) fail("Pick a range of up to 400 days");
     const inRange = (d: string) => d >= from && d <= to;
 
-    const all = await loadPeptides();
+    const all = await loadPeptides(req.user.id);
     const doses = all.flatMap((p) =>
       p.vials.flatMap((v) =>
         v.doses
@@ -213,8 +215,8 @@ peptidesRouter.get("/calendar", async (req, res) => {
 
 // --- Doses ---
 
-async function requireVial(id: number) {
-  const vial = await db.query.peptideVials.findFirst({ where: eq(peptideVials.id, id) });
+async function requireVial(userId: number, id: number) {
+  const vial = await db.query.peptideVials.findFirst({ where: and(eq(peptideVials.id, id), ownVials(userId)) });
   if (!vial) fail("Vial not found", 404);
 }
 
@@ -222,7 +224,7 @@ async function requireVial(id: number) {
 peptidesRouter.post("/doses", async (req, res) => {
   try {
     const values = parseDose(req.body ?? {});
-    await requireVial(values.vialId);
+    await requireVial(req.user.id, values.vialId);
     const [created] = await db.insert(peptideDoses).values(values).returning({ id: peptideDoses.id });
     res.status(201).json(created);
   } catch (err) {
@@ -233,11 +235,11 @@ peptidesRouter.post("/doses", async (req, res) => {
 peptidesRouter.put("/doses/:id", async (req, res) => {
   try {
     const values = parseDose(req.body ?? {});
-    await requireVial(values.vialId);
+    await requireVial(req.user.id, values.vialId);
     const [updated] = await db
       .update(peptideDoses)
       .set(values)
-      .where(eq(peptideDoses.id, Number(req.params.id)))
+      .where(and(eq(peptideDoses.id, Number(req.params.id)), ownDoses(req.user.id)))
       .returning({ id: peptideDoses.id });
     if (!updated) fail("Dose not found", 404);
     res.json(updated);
@@ -250,7 +252,7 @@ peptidesRouter.delete("/doses/:id", async (req, res) => {
   try {
     const deleted = await db
       .delete(peptideDoses)
-      .where(eq(peptideDoses.id, Number(req.params.id)))
+      .where(and(eq(peptideDoses.id, Number(req.params.id)), ownDoses(req.user.id)))
       .returning({ id: peptideDoses.id });
     if (deleted.length === 0) fail("Dose not found", 404);
     res.status(204).send();
@@ -267,7 +269,10 @@ peptidesRouter.post("/", async (req, res) => {
     const peptide = parsePeptide(req.body ?? {});
     const vial = parseVial(req.body?.vial);
     const id = await db.transaction(async (tx) => {
-      const [created] = await tx.insert(peptides).values(peptide).returning({ id: peptides.id });
+      const [created] = await tx
+        .insert(peptides)
+        .values({ ...peptide, userId: req.user.id })
+        .returning({ id: peptides.id });
       await tx
         .insert(peptideVials)
         .values({ ...vial.values, peptideId: created.id, untrackedUnits: vial.untracked(0) ?? "0" });
@@ -287,7 +292,11 @@ peptidesRouter.put("/:id", async (req, res) => {
     const peptide = parsePeptide(req.body ?? {});
     const vial = parseVial(req.body?.vial);
     await db.transaction(async (tx) => {
-      const [updated] = await tx.update(peptides).set(peptide).where(eq(peptides.id, id)).returning();
+      const [updated] = await tx
+        .update(peptides)
+        .set(peptide)
+        .where(and(eq(peptides.id, id), eq(peptides.userId, req.user.id)))
+        .returning();
       if (!updated) fail("Peptide not found", 404);
       const current = await tx.query.peptideVials.findFirst({
         where: eq(peptideVials.peptideId, id),
@@ -317,7 +326,7 @@ peptidesRouter.patch("/:id", async (req, res) => {
     const [updated] = await db
       .update(peptides)
       .set({ isActive, ...(isActive ? { startDate: parseDate(startDate, "Start date") } : {}) })
-      .where(eq(peptides.id, Number(req.params.id)))
+      .where(and(eq(peptides.id, Number(req.params.id)), eq(peptides.userId, req.user.id)))
       .returning({ id: peptides.id });
     if (!updated) fail("Peptide not found", 404);
     res.json(updated);
@@ -331,7 +340,7 @@ peptidesRouter.delete("/:id", async (req, res) => {
   try {
     const deleted = await db
       .delete(peptides)
-      .where(eq(peptides.id, Number(req.params.id)))
+      .where(and(eq(peptides.id, Number(req.params.id)), eq(peptides.userId, req.user.id)))
       .returning({ id: peptides.id });
     if (deleted.length === 0) fail("Peptide not found", 404);
     res.status(204).send();
@@ -348,7 +357,11 @@ peptidesRouter.post("/:id/vials", async (req, res) => {
     const vial = parseVial(req.body?.vial);
     const doseMg = String(parseNumber(req.body?.doseMg, "Dose in mg", 10000));
     const id = await db.transaction(async (tx) => {
-      const [updated] = await tx.update(peptides).set({ doseMg }).where(eq(peptides.id, peptideId)).returning();
+      const [updated] = await tx
+        .update(peptides)
+        .set({ doseMg })
+        .where(and(eq(peptides.id, peptideId), eq(peptides.userId, req.user.id)))
+        .returning();
       if (!updated) fail("Peptide not found", 404);
       const [created] = await tx
         .insert(peptideVials)
@@ -368,7 +381,10 @@ peptidesRouter.delete("/vials/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
     await db.transaction(async (tx) => {
-      const vial = await tx.query.peptideVials.findFirst({ where: eq(peptideVials.id, id), with: { doses: true } });
+      const vial = await tx.query.peptideVials.findFirst({
+        where: and(eq(peptideVials.id, id), ownVials(req.user.id)),
+        with: { doses: true },
+      });
       if (!vial) fail("Vial not found", 404);
       if (vial.doses.length > 0) fail("This vial has doses logged from it", 409);
       const siblings = await tx.query.peptideVials.findMany({ where: eq(peptideVials.peptideId, vial.peptideId) });

@@ -11,8 +11,62 @@ import {
   pgEnum,
   index,
   jsonb,
+  primaryKey,
+  unique,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
+
+// --- Accounts ---
+// Every account's data is completely separate. Tables with a user_id belong
+// to that user; the rest (sets, vials, ...) belong to whoever owns their
+// parent row. Every query must be limited to the signed-in user.
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  // Always lowercase.
+  username: varchar("username", { length: 30 }).notNull().unique(),
+  // Null = the owner's account before it's been set up (see routes/auth.ts).
+  passwordHash: text("password_hash"),
+  // The owner: can invite and remove people, but not see their data.
+  isAdmin: boolean("is_admin").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+const userId = () =>
+  integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" });
+
+// One row per signed-in browser. Only a hash of the cookie's token is kept,
+// so a copy of the database can't be used to sign in. (Called logins because
+// a "session" is a workout in this code.)
+export const logins = pgTable("logins", {
+  tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
+  userId: userId(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+// One-time links made by the owner, deleted when used. user_id null = an
+// invite to create an account, otherwise a password reset for that user.
+export const accountLinks = pgTable("account_links", {
+  id: serial("id").primaryKey(),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Meal photos estimated per user per day, for the daily limit.
+export const photoUsage = pgTable(
+  "photo_usage",
+  {
+    userId: userId(),
+    date: date("date").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.date] }),
+  })
+);
 
 // "Upper" is a workout type only (Push + Pull exercises in one session);
 // exercises themselves are always Push, Pull or Legs.
@@ -20,10 +74,12 @@ export const workoutTypeEnum = pgEnum("workout_type", ["Push", "Pull", "Legs", "
 
 // --- Exercise library ---
 // Exercises live as rows, not hard-coded frontend constants, so the list
-// can grow/change without a redeploy. is_active lets us "retire" an
+// can grow/change without a redeploy. Each user has their own library,
+// starting from lib/starterExercises.ts. is_active lets us "retire" an
 // exercise without breaking historical sets that reference it.
 export const exercises = pgTable("exercises", {
   id: serial("id").primaryKey(),
+  userId: userId(),
   name: varchar("name", { length: 100 }).notNull(),
   workoutType: workoutTypeEnum("workout_type").notNull(),
   isActive: boolean("is_active").notNull().default(true),
@@ -38,6 +94,7 @@ export const exercises = pgTable("exercises", {
 // One row per training session.
 export const workouts = pgTable("workouts", {
   id: serial("id").primaryKey(),
+  userId: userId(),
   date: date("date").notNull(),
   workoutType: workoutTypeEnum("workout_type").notNull(),
   notes: text("notes"),
@@ -85,6 +142,7 @@ export const cardioSessions = pgTable(
   "cardio_sessions",
   {
     id: serial("id").primaryKey(),
+    userId: userId(),
     date: date("date").notNull(),
     activity: varchar("activity", { length: 30 }).notNull(),
     durationSeconds: integer("duration_seconds").notNull(),
@@ -108,7 +166,7 @@ export const cardioSessions = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({
-    dateIdx: index("cardio_sessions_date_idx").on(t.date),
+    userDateIdx: index("cardio_sessions_user_date_idx").on(t.userId, t.date),
   })
 );
 
@@ -116,6 +174,7 @@ export const cardioSessions = pgTable(
 // Independent of workouts - body weight is logged on its own timeline.
 export const weightEntries = pgTable("weight_entries", {
   id: serial("id").primaryKey(),
+  userId: userId(),
   date: date("date").notNull(),
   weight: numeric("weight", { precision: 5, scale: 2 }).notNull(),
   notes: text("notes"),
@@ -132,24 +191,31 @@ export const foodSourceEnum = pgEnum("food_source", ["manual", "open_food_facts"
 // serving_grams is optional: without it a food can only be logged in
 // servings, not grams. Scanned/searched foods are saved here so a repeat
 // scan is answered locally without going online.
-export const foods = pgTable("foods", {
-  id: serial("id").primaryKey(),
-  name: varchar("name", { length: 200 }).notNull(),
-  brand: varchar("brand", { length: 200 }),
-  barcode: varchar("barcode", { length: 32 }).unique(),
-  source: foodSourceEnum("source").notNull().default("manual"),
-  servingLabel: varchar("serving_label", { length: 100 }).notNull().default("1 serving"),
-  servingGrams: numeric("serving_grams", { precision: 7, scale: 2 }),
-  calories: numeric("calories", { precision: 7, scale: 2 }).notNull(),
-  protein: numeric("protein", { precision: 7, scale: 2 }).notNull().default("0"),
-  carbs: numeric("carbs", { precision: 7, scale: 2 }).notNull().default("0"),
-  fat: numeric("fat", { precision: 7, scale: 2 }).notNull().default("0"),
-  fiber: numeric("fiber", { precision: 7, scale: 2 }),
-  sugar: numeric("sugar", { precision: 7, scale: 2 }),
-  isFavorite: boolean("is_favorite").notNull().default(false),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+export const foods = pgTable(
+  "foods",
+  {
+    id: serial("id").primaryKey(),
+    userId: userId(),
+    name: varchar("name", { length: 200 }).notNull(),
+    brand: varchar("brand", { length: 200 }),
+    barcode: varchar("barcode", { length: 32 }),
+    source: foodSourceEnum("source").notNull().default("manual"),
+    servingLabel: varchar("serving_label", { length: 100 }).notNull().default("1 serving"),
+    servingGrams: numeric("serving_grams", { precision: 7, scale: 2 }),
+    calories: numeric("calories", { precision: 7, scale: 2 }).notNull(),
+    protein: numeric("protein", { precision: 7, scale: 2 }).notNull().default("0"),
+    carbs: numeric("carbs", { precision: 7, scale: 2 }).notNull().default("0"),
+    fat: numeric("fat", { precision: 7, scale: 2 }).notNull().default("0"),
+    fiber: numeric("fiber", { precision: 7, scale: 2 }),
+    sugar: numeric("sugar", { precision: 7, scale: 2 }),
+    isFavorite: boolean("is_favorite").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => ({
+    userBarcode: unique("foods_user_id_barcode_unique").on(t.userId, t.barcode),
+  })
+);
 
 // One row per logged food. Name and nutrition are SNAPSHOTS taken when
 // logged, so editing or deleting a food never rewrites past days.
@@ -157,6 +223,7 @@ export const foodEntries = pgTable(
   "food_entries",
   {
     id: serial("id").primaryKey(),
+    userId: userId(),
     date: date("date").notNull(),
     meal: mealEnum("meal").notNull(),
     foodId: integer("food_id").references(() => foods.id, { onDelete: "set null" }),
@@ -173,13 +240,13 @@ export const foodEntries = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => ({
-    dateIdx: index("food_entries_date_idx").on(t.date),
+    userDateIdx: index("food_entries_user_date_idx").on(t.userId, t.date),
   })
 );
 
-// Single row (id = 1) of daily targets. Null = no target for that value.
+// One row per user of daily targets. Null = no target for that value.
 export const nutritionGoals = pgTable("nutrition_goals", {
-  id: integer("id").primaryKey(),
+  userId: userId().primaryKey(),
   calories: integer("calories"),
   protein: integer("protein"),
   carbs: integer("carbs"),
@@ -193,6 +260,7 @@ export const nutritionGoals = pgTable("nutrition_goals", {
 // food itself has since been deleted.
 export const savedMeals = pgTable("saved_meals", {
   id: serial("id").primaryKey(),
+  userId: userId(),
   name: varchar("name", { length: 100 }).notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -224,6 +292,7 @@ export type VialComponent = { name: string; mg: number };
 // over the whole vial: for a blend it is all its peptides added together.
 export const peptides = pgTable("peptides", {
   id: serial("id").primaryKey(),
+  userId: userId(),
   name: varchar("name", { length: 100 }).notNull(),
   doseMg: numeric("dose_mg", { precision: 10, scale: 4 }).notNull(),
   schedule: peptideScheduleEnum("schedule").notNull().default("none"),
@@ -273,10 +342,10 @@ export const peptideDoses = pgTable(
 );
 
 // --- App settings ---
-// Single row (id = 1). Defaults live in routes/settings.ts too, for before
+// One row per user. Defaults live in routes/settings.ts too, for before
 // anything has been saved.
 export const appSettings = pgTable("app_settings", {
-  id: integer("id").primaryKey(),
+  userId: userId().primaryKey(),
   weeklyGoal: integer("weekly_goal").notNull().default(3),
   restSeconds: integer("rest_seconds").notNull().default(120),
   barWeight: integer("bar_weight").notNull().default(45),

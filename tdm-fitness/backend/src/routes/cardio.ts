@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { cardioSessions } from "../db/schema.js";
 import { ACTIVITIES, isActivity, type CardioSession, type DetailField } from "../lib/cardio.js";
@@ -9,11 +9,11 @@ export const cardioRouter = Router();
 requireIntParams(cardioRouter, "id");
 
 type Row = typeof cardioSessions.$inferSelect;
-type NewRow = typeof cardioSessions.$inferInsert;
+type NewRow = Omit<typeof cardioSessions.$inferInsert, "userId">;
 
 const toNumber = (v: string | null) => (v === null ? null : Number(v));
 
-function toSession({ createdAt: _createdAt, ...row }: Row): CardioSession {
+function toSession({ createdAt: _createdAt, userId: _userId, ...row }: Row): CardioSession {
   return {
     ...row,
     activity: row.activity as CardioSession["activity"],
@@ -25,11 +25,12 @@ function toSession({ createdAt: _createdAt, ...row }: Row): CardioSession {
   };
 }
 
-/** Every cardio session, oldest first. */
-export async function loadCardio(): Promise<CardioSession[]> {
+/** Every cardio session of a user, oldest first. */
+export async function loadCardio(userId: number): Promise<CardioSession[]> {
   const rows = await db
     .select()
     .from(cardioSessions)
+    .where(eq(cardioSessions.userId, userId))
     .orderBy(asc(cardioSessions.date), asc(cardioSessions.id));
   return rows.map(toSession);
 }
@@ -91,9 +92,9 @@ function parseSession(body: Record<string, unknown>): { error: string } | { valu
 }
 
 // GET /api/cardio - every session, most recent first
-cardioRouter.get("/", async (_req, res) => {
+cardioRouter.get("/", async (req, res) => {
   try {
-    res.json((await loadCardio()).reverse());
+    res.json((await loadCardio(req.user.id)).reverse());
   } catch (err) {
     console.error("Failed to fetch cardio:", err);
     res.status(500).json({ error: "Failed to fetch cardio" });
@@ -105,7 +106,10 @@ cardioRouter.post("/", async (req, res) => {
   try {
     const parsed = parseSession(req.body);
     if ("error" in parsed) return res.status(400).json(parsed);
-    const [created] = await db.insert(cardioSessions).values(parsed.values).returning();
+    const [created] = await db
+      .insert(cardioSessions)
+      .values({ ...parsed.values, userId: req.user.id })
+      .returning();
     res.status(201).json(toSession(created));
   } catch (err) {
     console.error("Failed to log cardio:", err);
@@ -121,7 +125,7 @@ cardioRouter.put("/:id", async (req, res) => {
     const [updated] = await db
       .update(cardioSessions)
       .set(parsed.values)
-      .where(eq(cardioSessions.id, Number(req.params.id)))
+      .where(and(eq(cardioSessions.id, Number(req.params.id)), eq(cardioSessions.userId, req.user.id)))
       .returning();
     if (!updated) return res.status(404).json({ error: "Cardio session not found" });
     res.json(toSession(updated));
@@ -136,7 +140,7 @@ cardioRouter.delete("/:id", async (req, res) => {
   try {
     const deleted = await db
       .delete(cardioSessions)
-      .where(eq(cardioSessions.id, Number(req.params.id)))
+      .where(and(eq(cardioSessions.id, Number(req.params.id)), eq(cardioSessions.userId, req.user.id)))
       .returning();
     if (deleted.length === 0) return res.status(404).json({ error: "Cardio session not found" });
     res.status(204).send();

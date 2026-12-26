@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "../db/client.js";
 import { weightEntries } from "../db/schema.js";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { isIsoDate, requireIntParams } from "../lib/validate.js";
 
 export const weightRouter = Router();
@@ -16,11 +16,12 @@ function entryError(date: unknown, weight: unknown): string | null {
 }
 
 // GET /api/weight - all entries, most recent first
-weightRouter.get("/", async (_req, res) => {
+weightRouter.get("/", async (req, res) => {
   try {
     const rows = await db
       .select()
       .from(weightEntries)
+      .where(eq(weightEntries.userId, req.user.id))
       .orderBy(desc(weightEntries.date), desc(weightEntries.id));
     res.json(rows);
   } catch (err) {
@@ -41,7 +42,7 @@ weightRouter.post("/", async (req, res) => {
 
     const [created] = await db
       .insert(weightEntries)
-      .values({ date, weight: String(weight), notes: notes ?? null })
+      .values({ userId: req.user.id, date, weight: String(weight), notes: notes ?? null })
       .returning();
     res.status(201).json(created);
   } catch (err) {
@@ -70,7 +71,7 @@ weightRouter.patch("/:id", async (req, res) => {
     const [updated] = await db
       .update(weightEntries)
       .set(updates)
-      .where(eq(weightEntries.id, id))
+      .where(and(eq(weightEntries.id, id), eq(weightEntries.userId, req.user.id)))
       .returning();
 
     if (!updated) return res.status(404).json({ error: "Weight entry not found" });
@@ -85,7 +86,10 @@ weightRouter.patch("/:id", async (req, res) => {
 weightRouter.delete("/:id", async (req, res) => {
   try {
     const id = Number(req.params.id);
-    const deleted = await db.delete(weightEntries).where(eq(weightEntries.id, id)).returning();
+    const deleted = await db
+      .delete(weightEntries)
+      .where(and(eq(weightEntries.id, id), eq(weightEntries.userId, req.user.id)))
+      .returning();
     if (deleted.length === 0) return res.status(404).json({ error: "Weight entry not found" });
     res.status(204).send();
   } catch (err) {

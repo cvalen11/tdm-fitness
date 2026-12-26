@@ -15,17 +15,17 @@ const LIMITS: Record<keyof Settings, { min: number; max: number; label: string }
   barWeight: { min: 0, max: 200, label: "Bar weight" },
 };
 
-/** The single settings row, or the defaults until something is saved. */
-export async function loadSettings(): Promise<Settings> {
-  const row = await db.query.appSettings.findFirst({ where: eq(appSettings.id, 1) });
+/** The user's settings, or the defaults until something is saved. */
+export async function loadSettings(userId: number): Promise<Settings> {
+  const row = await db.query.appSettings.findFirst({ where: eq(appSettings.userId, userId) });
   if (!row) return DEFAULTS;
   return { weeklyGoal: row.weeklyGoal, restSeconds: row.restSeconds, barWeight: row.barWeight };
 }
 
 // GET /api/settings
-settingsRouter.get("/", async (_req, res) => {
+settingsRouter.get("/", async (req, res) => {
   try {
-    res.json(await loadSettings());
+    res.json(await loadSettings(req.user.id));
   } catch (err) {
     console.error("Failed to fetch settings:", err);
     res.status(500).json({ error: "Failed to fetch settings" });
@@ -47,8 +47,8 @@ settingsRouter.put("/", async (req, res) => {
     }
     await db
       .insert(appSettings)
-      .values({ id: 1, ...values })
-      .onConflictDoUpdate({ target: appSettings.id, set: { ...values, updatedAt: new Date() } });
+      .values({ userId: req.user.id, ...values })
+      .onConflictDoUpdate({ target: appSettings.userId, set: { ...values, updatedAt: new Date() } });
     res.json(values);
   } catch (err) {
     console.error("Failed to save settings:", err);

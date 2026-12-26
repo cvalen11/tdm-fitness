@@ -1,4 +1,4 @@
-import { asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { exercises, sets, workoutExercises, workouts } from "../db/schema.js";
 import { setVolume, type SetInput } from "./analytics.js";
@@ -17,12 +17,12 @@ export type Session = {
 };
 
 /**
- * Every session, oldest first. The dashboard, streaks, milestones, finish
+ * Every session of a user, oldest first. The dashboard, streaks, milestones, finish
  * summary and year in review are all computed from this one list in plain
- * JS, which is cheap at this scale (one user). Workouts that were started
+ * JS, which is cheap at this scale (one person's history). Workouts that were started
  * but have nothing logged aren't sessions, so they never count.
  */
-export async function loadSessions(): Promise<Session[]> {
+export async function loadSessions(userId: number): Promise<Session[]> {
   const rows = await db
     .select({
       id: workouts.id,
@@ -37,7 +37,7 @@ export async function loadSessions(): Promise<Session[]> {
     .innerJoin(workoutExercises, eq(sets.workoutExerciseId, workoutExercises.id))
     .innerJoin(workouts, eq(workoutExercises.workoutId, workouts.id))
     .innerJoin(exercises, eq(workoutExercises.exerciseId, exercises.id))
-    .where(isNotNull(sets.reps))
+    .where(and(eq(workouts.userId, userId), isNotNull(sets.reps)))
     .orderBy(
       asc(workouts.date),
       asc(workouts.id),
