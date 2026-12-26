@@ -40,15 +40,23 @@ export function liftSeries(sessions: Session[], exerciseId: number): MetricSerie
  * - new: fewer than 3 sessions, too early to say
  * - paused: not done in the last 4 weeks
  * - climbing: a new best within 2 weeks of the latest session
- * - stalled: 4+ weeks and 3+ sessions without a new best
+ * - returning: fewer than 3 sessions since a break, without a new best
+ * - stalled: 4+ weeks (not counting breaks) and 3+ sessions without a new best
  * - steady: anything in between
  */
-export type ProgressStatus = "new" | "paused" | "climbing" | "steady" | "stalled";
+export type ProgressStatus = "new" | "paused" | "climbing" | "returning" | "steady" | "stalled";
+
+/** This many days between two sessions is a break. */
+const BREAK_DAYS = 28;
 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
-/** points: oldest first, never empty. lastDone: latest session of any kind. */
-export function summarizeSeries(points: Point[], lowerIsBetter: boolean, lastDone: string, today: string) {
+/**
+ * points: oldest first, never empty. dates: every session, oldest first,
+ * including any that points leaves out as not comparable.
+ */
+export function summarizeSeries(points: Point[], lowerIsBetter: boolean, dates: string[], today: string) {
+  const lastDone = dates.at(-1)!;
   const first = points[0].value;
   const latest = points.at(-1)!;
 
@@ -57,14 +65,30 @@ export function summarizeSeries(points: Point[], lowerIsBetter: boolean, lastDon
     const best = points[bestIndex].value;
     if (lowerIsBetter ? p.value < best : p.value > best) bestIndex = i;
   });
-  const daysSinceBest = daysBetween(points[bestIndex].date, latest.date);
+  const bestDate = points[bestIndex].date;
+  const daysSinceBest = daysBetween(bestDate, latest.date);
+
+  // Time off isn't time stuck, so breaks since the best don't count.
+  let activeDaysSinceBest = daysSinceBest;
+  let sessionsSinceBreak = 0;
+  let hadBreak = false;
+  dates.forEach((date, i) => {
+    const gap = i > 0 ? daysBetween(dates[i - 1], date) : 0;
+    if (gap >= BREAK_DAYS) {
+      hadBreak = true;
+      sessionsSinceBreak = 0;
+      if (dates[i - 1] >= bestDate && date <= latest.date) activeDaysSinceBest -= gap;
+    }
+    sessionsSinceBreak++;
+  });
   const sessionsSinceBest = points.length - 1 - bestIndex;
 
   let status: ProgressStatus = "steady";
-  if (lastDone < addDays(today, -28)) status = "paused";
+  if (lastDone < addDays(today, -BREAK_DAYS)) status = "paused";
   else if (points.length < 3) status = "new";
   else if (bestIndex > 0 && daysSinceBest <= 14) status = "climbing";
-  else if (daysSinceBest >= 28 && sessionsSinceBest >= 3) status = "stalled";
+  else if (hadBreak && sessionsSinceBreak < 3) status = "returning";
+  else if (activeDaysSinceBest >= 28 && sessionsSinceBest >= 3) status = "stalled";
 
   // Positive = better, also when lower values are better.
   const change = lowerIsBetter ? first - latest.value : latest.value - first;
@@ -74,7 +98,7 @@ export function summarizeSeries(points: Point[], lowerIsBetter: boolean, lastDon
     best: points[bestIndex].value,
     percent: points.length > 1 && first > 0 ? Math.round((change / first) * 1000) / 10 : null,
     status,
-    weeksSinceBest: Math.floor(daysSinceBest / 7),
+    weeksSinceBest: Math.floor(activeDaysSinceBest / 7),
     lastDone,
     values: points.map((p) => p.value),
   };

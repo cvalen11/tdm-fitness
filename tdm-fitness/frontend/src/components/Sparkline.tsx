@@ -1,4 +1,4 @@
-const W = 64;
+const W = 56;
 const H = 24;
 
 /** A tiny trend line. Up always means better. */

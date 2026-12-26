@@ -15,6 +15,7 @@ const STATUSES = [
   { id: "climbing", name: "Climbing", count: "climbing", color: "text-emerald-400" },
   { id: "steady", name: "Steady", count: "steady", color: "text-chalk-300" },
   { id: "stalled", name: "Stalled", count: "stalled", color: "text-orange-300" },
+  { id: "returning", name: "Back from a break", count: "back from a break", color: "text-iron-400" },
   { id: "new", name: "Just started", count: "just started", color: "text-chalk-500" },
   { id: "paused", name: "Paused", count: "paused", color: "text-chalk-500" },
 ] as const;
@@ -75,7 +76,8 @@ export default function Progressions() {
           <div className="mt-3 space-y-1 text-xs text-chalk-500">
             <p>Each line compares your first session with your latest one.</p>
             <p>Climbing: a new best within 2 weeks of your latest session.</p>
-            <p>Stalled: 4 weeks or more, and at least 3 sessions, without a new best.</p>
+            <p>Stalled: 4 weeks or more, and at least 3 sessions, without a new best. Breaks don't count.</p>
+            <p>Back from a break: your first 2 sessions after 4 weeks or more off.</p>
             <p>Paused: not done in the last 4 weeks.</p>
           </div>
         </>
@@ -105,13 +107,13 @@ function Row({ item }: { item: Progression }) {
         className="flex items-center gap-3 py-3 active:bg-graphite-800"
       >
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold text-chalk-100">{item.name}</span>
+          <span className="block break-words font-semibold leading-snug text-chalk-100">{item.name}</span>
           <span className="block text-xs tabular text-chalk-500">
             {values.length > 1 ? `${show(first)} → ${show(latest)}` : show(latest)} {metric.unit}
           </span>
         </span>
         <Sparkline values={values} lowerIsBetter={metric.lowerIsBetter} />
-        <span className="w-[5.5rem] shrink-0 text-right">
+        <span className="w-[6.25rem] shrink-0 text-right">
           {percent && <span className="block text-sm font-medium tabular text-chalk-100">{percent}</span>}
           <span className={`block text-xs ${status.color}`}>
             {status.name}

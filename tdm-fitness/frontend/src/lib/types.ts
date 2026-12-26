@@ -262,7 +262,8 @@ export type Progression = {
   best: number;
   /** Positive = better. Null after a single session. */
   percent: number | null;
-  status: "new" | "paused" | "climbing" | "steady" | "stalled";
+  status: "new" | "paused" | "climbing" | "returning" | "steady" | "stalled";
+  /** Not counting breaks. */
   weeksSinceBest: number;
   lastDone: string;
   values: number[];

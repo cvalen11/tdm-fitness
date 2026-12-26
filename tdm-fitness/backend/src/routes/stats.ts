@@ -355,7 +355,7 @@ statsRouter.get("/progressions", async (req, res) => {
           name: e.name,
           group: e.workoutType as string,
           metric,
-          ...summarizeSeries(points, false, points.at(-1)!.date, today),
+          ...summarizeSeries(points, false, points.map((p) => p.date), today),
         },
       ];
     });
@@ -372,7 +372,7 @@ statsRouter.get("/progressions", async (req, res) => {
           name,
           group: "Cardio",
           metric,
-          ...summarizeSeries(points, metric.lowerIsBetter, done.at(-1)!.date, today),
+          ...summarizeSeries(points, metric.lowerIsBetter, done.map((s) => s.date), today),
         },
       ];
     });
